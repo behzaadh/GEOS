@@ -719,6 +719,10 @@
 					<xsd:selector xpath="CompositionalThreePhaseFluidLohrenzBrayClark" />
 					<xsd:field xpath="@name" />
 				</xsd:unique>
+				<xsd:unique name="domainConstitutiveCompositionalThreePhaseKValueThermalFluidLohrenzBrayClarkUniqueName">
+					<xsd:selector xpath="CompositionalThreePhaseKValueThermalFluidLohrenzBrayClark" />
+					<xsd:field xpath="@name" />
+				</xsd:unique>
 				<xsd:unique name="domainConstitutiveCompositionalTwoPhaseFluidUniqueName">
 					<xsd:selector xpath="CompositionalTwoPhaseFluid" />
 					<xsd:field xpath="@name" />
@@ -737,6 +741,14 @@
 				</xsd:unique>
 				<xsd:unique name="domainConstitutiveCompositionalTwoPhaseKValueFluidPhillipsBrineUniqueName">
 					<xsd:selector xpath="CompositionalTwoPhaseKValueFluidPhillipsBrine" />
+					<xsd:field xpath="@name" />
+				</xsd:unique>
+				<xsd:unique name="domainConstitutiveCompositionalTwoPhaseKValueThermalFluidLohrenzBrayClarkUniqueName">
+					<xsd:selector xpath="CompositionalTwoPhaseKValueThermalFluidLohrenzBrayClark" />
+					<xsd:field xpath="@name" />
+				</xsd:unique>
+				<xsd:unique name="domainConstitutiveCompositionalTwoPhaseKValueThermalFluidPhillipsBrineUniqueName">
+					<xsd:selector xpath="CompositionalTwoPhaseKValueThermalFluidPhillipsBrine" />
 					<xsd:field xpath="@name" />
 				</xsd:unique>
 				<xsd:unique name="domainConstitutiveCompressibleSinglePhaseFluidUniqueName">
@@ -5046,6 +5058,8 @@ Information output from lower logLevels is added with the desired log level
 		<xsd:attribute name="logLevel" type="integer" default="0" />
 		<!--maxAbsolutePressureChange => Maximum (absolute) pressure change in a Newton iteration-->
 		<xsd:attribute name="maxAbsolutePressureChange" type="real64" default="-1" />
+		<!--maxAbsoluteTemperatureChange => Maximum (absolute) temperature change in a Newton iteration-->
+		<xsd:attribute name="maxAbsoluteTemperatureChange" type="real64" default="-1" />
 		<!--maxSequentialPressureChange => Maximum (absolute) pressure change in a sequential iteration, used for outer loop convergence check-->
 		<xsd:attribute name="maxSequentialPressureChange" type="real64" default="100000" />
 		<!--maxSequentialTemperatureChange => Maximum (absolute) temperature change in a sequential iteration, used for outer loop convergence check-->
@@ -6342,8 +6356,8 @@ Information output from lower logLevels is added with the desired log level
 		<xsd:attribute name="maxRelativeCompDensChange" type="real64" default="1.79769e+208" />
 		<!--maxRelativePressureChange => Maximum (relative) change in pressure between two Newton iterations (recommended with rate control)-->
 		<xsd:attribute name="maxRelativePressureChange" type="real64" default="1" />
-		<!--maxRelativeTemperatureChange => Maximum (relative) change in temperature between two Newton iterations  -->
-		<xsd:attribute name="maxRelativeTemperatureChange" type="real64" default="1" />
+		<!--maxRelativeTemperatureChange => Maximum (relative) change in temperature between two Newton iterations-->
+		<xsd:attribute name="maxRelativeTemperatureChange" type="real64" default="0.5" />
 		<!--referenceReservoirRegion => Name of reservoir region used for obtaining average region pressure used in volume rate constraint calculations.
 Frequency of pressure update is set in SinglePhase/CompositionalMultiphaseStatistics definition.
 Setting cycleFrequency='1' will update the pressure every timestep, note that is a lagged property in constraint propertiesNote the event associated with the statists task must be entered before the solver event.
@@ -6385,6 +6399,8 @@ See note on referenceReservoirRegion for reservoir condition options-->
 		<xsd:attribute name="injectionStream" type="real64_array" default="{-1}" />
 		<!--injectionTemperature => Temperature of the injection stream [K]-->
 		<xsd:attribute name="injectionTemperature" type="real64" default="-1" />
+		<!--injectionTemperatureTableName => Name of the table of injection stream temperature [K] versus time. Replaces injectionTemperature-->
+		<xsd:attribute name="injectionTemperatureTableName" type="groupNameRef" default="" />
 		<!--massRate => Maximum mass rate (kg/s)-->
 		<xsd:attribute name="massRate" type="real64" default="0" />
 		<!--name => A name is required for any non-unique nodes-->
@@ -6402,6 +6418,8 @@ See note on referenceReservoirRegion for reservoir condition options-->
 		<xsd:attribute name="injectionStream" type="real64_array" default="{-1}" />
 		<!--injectionTemperature => Temperature of the injection stream [K]-->
 		<xsd:attribute name="injectionTemperature" type="real64" default="-1" />
+		<!--injectionTemperatureTableName => Name of the table of injection stream temperature [K] versus time. Replaces injectionTemperature-->
+		<xsd:attribute name="injectionTemperatureTableName" type="groupNameRef" default="" />
 		<!--phaseName => Name of the target phase-->
 		<xsd:attribute name="phaseName" type="groupNameRef" default="" />
 		<!--phaseRate => Phase rate,  (if useSurfaceConditions: [surface m^3/s]; else [reservoir m^3/s]) -->
@@ -6421,6 +6439,8 @@ See note on referenceReservoirRegion for reservoir condition options-->
 		<xsd:attribute name="injectionStream" type="real64_array" default="{-1}" />
 		<!--injectionTemperature => Temperature of the injection stream [K]-->
 		<xsd:attribute name="injectionTemperature" type="real64" default="-1" />
+		<!--injectionTemperatureTableName => Name of the table of injection stream temperature [K] versus time. Replaces injectionTemperature-->
+		<xsd:attribute name="injectionTemperatureTableName" type="groupNameRef" default="" />
 		<!--volumeRate => Volumetric rate (if useSurfaceConditions: [surface m^3/s]; else [reservoir m^3/s])-->
 		<xsd:attribute name="volumeRate" type="real64" default="0" />
 		<!--name => A name is required for any non-unique nodes-->
@@ -7143,11 +7163,14 @@ Information output from lower logLevels is added with the desired log level
 			<xsd:element name="CarmanKozenyPermeability" type="CarmanKozenyPermeabilityType" />
 			<xsd:element name="CeramicDamage" type="CeramicDamageType" />
 			<xsd:element name="CompositionalThreePhaseFluidLohrenzBrayClark" type="CompositionalThreePhaseFluidLohrenzBrayClarkType" />
+			<xsd:element name="CompositionalThreePhaseKValueThermalFluidLohrenzBrayClark" type="CompositionalThreePhaseKValueThermalFluidLohrenzBrayClarkType" />
 			<xsd:element name="CompositionalTwoPhaseFluid" type="CompositionalTwoPhaseFluidType" />
 			<xsd:element name="CompositionalTwoPhaseFluidLohrenzBrayClark" type="CompositionalTwoPhaseFluidLohrenzBrayClarkType" />
 			<xsd:element name="CompositionalTwoPhaseFluidPhillipsBrine" type="CompositionalTwoPhaseFluidPhillipsBrineType" />
 			<xsd:element name="CompositionalTwoPhaseKValueFluidLohrenzBrayClark" type="CompositionalTwoPhaseKValueFluidLohrenzBrayClarkType" />
 			<xsd:element name="CompositionalTwoPhaseKValueFluidPhillipsBrine" type="CompositionalTwoPhaseKValueFluidPhillipsBrineType" />
+			<xsd:element name="CompositionalTwoPhaseKValueThermalFluidLohrenzBrayClark" type="CompositionalTwoPhaseKValueThermalFluidLohrenzBrayClarkType" />
+			<xsd:element name="CompositionalTwoPhaseKValueThermalFluidPhillipsBrine" type="CompositionalTwoPhaseKValueThermalFluidPhillipsBrineType" />
 			<xsd:element name="CompressibleSinglePhaseFluid" type="CompressibleSinglePhaseFluidType" />
 			<xsd:element name="CompressibleSolidCarmanKozenyPermeability" type="CompressibleSolidCarmanKozenyPermeabilityType" />
 			<xsd:element name="CompressibleSolidConstantPermeability" type="CompressibleSolidConstantPermeabilityType" />
@@ -7625,6 +7648,8 @@ if the table is requested to be output in the log, and it is too large, a CSV fi
 		<xsd:attribute name="waterCompressibility" type="real64" use="required" />
 		<!--waterDensity => The water density at the reference pressure and temperature-->
 		<xsd:attribute name="waterDensity" type="real64" use="required" />
+		<!--waterDensityTable => Name of a 2D table function of pressure [Pa] and temperature [K] giving the mass density [kg/m3] of liquid water. When set, it replaces the equation-of-state density of the water component in the aqueous phase.-->
+		<xsd:attribute name="waterDensityTable" type="string" default="" />
 		<!--waterExpansionCoefficient => The volumetric coefficient of thermal expansion of water-->
 		<xsd:attribute name="waterExpansionCoefficient" type="real64" default="0" />
 		<!--waterReferencePressure => The reference pressure for water density and viscosity-->
@@ -7637,6 +7662,65 @@ if the table is requested to be output in the log, and it is too large, a CSV fi
 		<xsd:attribute name="waterViscosityCompressibility" type="real64" default="0" />
 		<!--waterViscosityExpansionCoefficient => The coefficient of thermal expansion (normalized derivative with respect to temperature) of water viscosity-->
 		<xsd:attribute name="waterViscosityExpansionCoefficient" type="real64" default="0" />
+		<!--waterViscosityTable => Name of a 2D table function of pressure [Pa] and temperature [K] giving the viscosity [Pa.s] of liquid water. It is blended into the aqueous phase viscosity by the water mole fraction. It requires the water density table.-->
+		<xsd:attribute name="waterViscosityTable" type="string" default="" />
+		<!--name => A name is required for any non-unique nodes-->
+		<xsd:attribute name="name" type="groupName" use="required" />
+	</xsd:complexType>
+	<xsd:complexType name="CompositionalThreePhaseKValueThermalFluidLohrenzBrayClarkType">
+		<!--checkPVTTablesRanges => Enable (1) or disable (0) an error when the input pressure or temperature of the PVT tables is out of range.-->
+		<xsd:attribute name="checkPVTTablesRanges" type="integer" default="1" />
+		<!--componentAcentricFactor => Component acentric factors-->
+		<xsd:attribute name="componentAcentricFactor" type="real64_array" use="required" />
+		<!--componentBinaryCoeff => Table of binary interaction coefficients-->
+		<xsd:attribute name="componentBinaryCoeff" type="real64_array2d" default="{{0}}" />
+		<!--componentCriticalPressure => Component critical pressures-->
+		<xsd:attribute name="componentCriticalPressure" type="real64_array" use="required" />
+		<!--componentCriticalTemperature => Component critical temperatures-->
+		<xsd:attribute name="componentCriticalTemperature" type="real64_array" use="required" />
+		<!--componentCriticalVolume => Component critical volumes-->
+		<xsd:attribute name="componentCriticalVolume" type="real64_array" default="{0}" />
+		<!--componentHeatCapacityCoefficients => The polynomial coefficients for the specific heat capacity of each component.-->
+		<xsd:attribute name="componentHeatCapacityCoefficients" type="real64_array2d" use="required" />
+		<!--componentMolarWeight => Component molar weights [kg/mol]-->
+		<xsd:attribute name="componentMolarWeight" type="real64_array" use="required" />
+		<!--componentNames => List of component names-->
+		<xsd:attribute name="componentNames" type="string_array" use="required" />
+		<!--componentVolumeShift => Component volume shifts-->
+		<xsd:attribute name="componentVolumeShift" type="real64_array" default="{0}" />
+		<!--enthalpyReferenceTemperature => The reference temperature for enthalpy calculation-->
+		<xsd:attribute name="enthalpyReferenceTemperature" type="real64" default="298.15" />
+		<!--equationsOfState => List of equation of state types for each phase. Valid options:
+* PengRobinson
+* SoaveRedlichKwong
+* SoreideWhitson-->
+		<xsd:attribute name="equationsOfState" type="string_array" use="required" />
+		<!--kValueTables => List of k-value tables for each phase.-->
+		<xsd:attribute name="kValueTables" type="string_array" use="required" />
+		<!--phaseNames => List of fluid phases-->
+		<xsd:attribute name="phaseNames" type="groupNameRef_array" use="required" />
+		<!--pressureCoordinates => List of pressure values for interpolation of function values.-->
+		<xsd:attribute name="pressureCoordinates" type="real64_array" default="{0}" />
+		<!--referenceEnthalpy => The enthalpy of each component in each of the phases at the reference temperature.-->
+		<xsd:attribute name="referenceEnthalpy" type="real64_array2d" default="{{0}}" />
+		<!--temperatureCoordinates => List of temperature values for interpolation of function values.-->
+		<xsd:attribute name="temperatureCoordinates" type="real64_array" default="{0}" />
+		<!--viscosityMixingRule => Viscosity mixing rule to be used for Lohrenz-Bray-Clark computation. Valid options:
+* HerningZipperer
+* Wilke
+* Brokaw-->
+		<xsd:attribute name="viscosityMixingRule" type="string" default="HerningZipperer" />
+		<!--waterDensityTable => Name of a 2D table function of pressure [Pa] and temperature [K] giving the mass density [kg/m3] of liquid water. When set, it replaces the equation-of-state density of the water component in the aqueous phase.-->
+		<xsd:attribute name="waterDensityTable" type="string" default="" />
+		<!--waterEnthalpyTable => Name of a 2D table function of pressure [Pa] and temperature [K] giving the molar enthalpy [J/mol] of liquid water, on the same basis as the ideal-gas enthalpy (zero for ideal-gas steam at the reference temperature unless reference enthalpies are given). When set, it replaces the equation-of-state enthalpy of the water component in the aqueous phase.-->
+		<xsd:attribute name="waterEnthalpyTable" type="string" default="" />
+		<!--waterKValueModel => Source of the vapour k-value of the water component (the component named H2O). Valid options:
+* Table
+* SteamTable
+With SteamTable the entry of the water component in the vapour k-value tables is ignored and K = Psat(T)/P is used (IAPWS-IF97 saturation pressure). For three phases it is multiplied by the aqueous k-value of water, because all k-values are relative to the liquid phase.-->
+		<xsd:attribute name="waterKValueModel" type="string" default="Table" />
+		<!--waterViscosityTable => Name of a 2D table function of pressure [Pa] and temperature [K] giving the viscosity [Pa.s] of liquid water. It is blended into the aqueous phase viscosity by the water mole fraction. It requires the water density table.-->
+		<xsd:attribute name="waterViscosityTable" type="string" default="" />
 		<!--name => A name is required for any non-unique nodes-->
 		<xsd:attribute name="name" type="groupName" use="required" />
 	</xsd:complexType>
@@ -7678,6 +7762,10 @@ if the table is requested to be output in the log, and it is too large, a CSV fi
 		<xsd:attribute name="stabilityThreshold" type="real64" default="-1e-08" />
 		<!--stabilityTolerance => The tolerance to use to determine convergence to a stationary point in the stability test-->
 		<xsd:attribute name="stabilityTolerance" type="real64" default="1e-08" />
+		<!--waterDensityTable => Name of a 2D table function of pressure [Pa] and temperature [K] giving the mass density [kg/m3] of liquid water. When set, it replaces the equation-of-state density of the water component in the aqueous phase.-->
+		<xsd:attribute name="waterDensityTable" type="string" default="" />
+		<!--waterViscosityTable => Name of a 2D table function of pressure [Pa] and temperature [K] giving the viscosity [Pa.s] of liquid water. It is blended into the aqueous phase viscosity by the water mole fraction. It requires the water density table.-->
+		<xsd:attribute name="waterViscosityTable" type="string" default="" />
 		<!--name => A name is required for any non-unique nodes-->
 		<xsd:attribute name="name" type="groupName" use="required" />
 	</xsd:complexType>
@@ -7722,6 +7810,10 @@ if the table is requested to be output in the log, and it is too large, a CSV fi
 * Wilke
 * Brokaw-->
 		<xsd:attribute name="viscosityMixingRule" type="string" default="HerningZipperer" />
+		<!--waterDensityTable => Name of a 2D table function of pressure [Pa] and temperature [K] giving the mass density [kg/m3] of liquid water. When set, it replaces the equation-of-state density of the water component in the aqueous phase.-->
+		<xsd:attribute name="waterDensityTable" type="string" default="" />
+		<!--waterViscosityTable => Name of a 2D table function of pressure [Pa] and temperature [K] giving the viscosity [Pa.s] of liquid water. It is blended into the aqueous phase viscosity by the water mole fraction. It requires the water density table.-->
+		<xsd:attribute name="waterViscosityTable" type="string" default="" />
 		<!--name => A name is required for any non-unique nodes-->
 		<xsd:attribute name="name" type="groupName" use="required" />
 	</xsd:complexType>
@@ -7776,6 +7868,10 @@ if the table is requested to be output in the log, and it is too large, a CSV fi
 		<xsd:attribute name="viscosityMixingRule" type="string" default="HerningZipperer" />
 		<!--waterCompressibility => The compressibility of pure water.-->
 		<xsd:attribute name="waterCompressibility" type="real64" default="4.5e-10" />
+		<!--waterDensityTable => Name of a 2D table function of pressure [Pa] and temperature [K] giving the mass density [kg/m3] of liquid water. When set, it replaces the equation-of-state density of the water component in the aqueous phase.-->
+		<xsd:attribute name="waterDensityTable" type="string" default="" />
+		<!--waterViscosityTable => Name of a 2D table function of pressure [Pa] and temperature [K] giving the viscosity [Pa.s] of liquid water. It is blended into the aqueous phase viscosity by the water mole fraction. It requires the water density table.-->
+		<xsd:attribute name="waterViscosityTable" type="string" default="" />
 		<!--name => A name is required for any non-unique nodes-->
 		<xsd:attribute name="name" type="groupName" use="required" />
 	</xsd:complexType>
@@ -7816,6 +7912,15 @@ if the table is requested to be output in the log, and it is too large, a CSV fi
 * Wilke
 * Brokaw-->
 		<xsd:attribute name="viscosityMixingRule" type="string" default="HerningZipperer" />
+		<!--waterDensityTable => Name of a 2D table function of pressure [Pa] and temperature [K] giving the mass density [kg/m3] of liquid water. When set, it replaces the equation-of-state density of the water component in the aqueous phase.-->
+		<xsd:attribute name="waterDensityTable" type="string" default="" />
+		<!--waterKValueModel => Source of the vapour k-value of the water component (the component named H2O). Valid options:
+* Table
+* SteamTable
+With SteamTable the entry of the water component in the vapour k-value tables is ignored and K = Psat(T)/P is used (IAPWS-IF97 saturation pressure). For three phases it is multiplied by the aqueous k-value of water, because all k-values are relative to the liquid phase.-->
+		<xsd:attribute name="waterKValueModel" type="string" default="Table" />
+		<!--waterViscosityTable => Name of a 2D table function of pressure [Pa] and temperature [K] giving the viscosity [Pa.s] of liquid water. It is blended into the aqueous phase viscosity by the water mole fraction. It requires the water density table.-->
+		<xsd:attribute name="waterViscosityTable" type="string" default="" />
 		<!--name => A name is required for any non-unique nodes-->
 		<xsd:attribute name="name" type="groupName" use="required" />
 	</xsd:complexType>
@@ -7862,6 +7967,135 @@ if the table is requested to be output in the log, and it is too large, a CSV fi
 		<xsd:attribute name="viscosityMixingRule" type="string" default="HerningZipperer" />
 		<!--waterCompressibility => The compressibility of pure water.-->
 		<xsd:attribute name="waterCompressibility" type="real64" default="4.5e-10" />
+		<!--waterDensityTable => Name of a 2D table function of pressure [Pa] and temperature [K] giving the mass density [kg/m3] of liquid water. When set, it replaces the equation-of-state density of the water component in the aqueous phase.-->
+		<xsd:attribute name="waterDensityTable" type="string" default="" />
+		<!--waterKValueModel => Source of the vapour k-value of the water component (the component named H2O). Valid options:
+* Table
+* SteamTable
+With SteamTable the entry of the water component in the vapour k-value tables is ignored and K = Psat(T)/P is used (IAPWS-IF97 saturation pressure). For three phases it is multiplied by the aqueous k-value of water, because all k-values are relative to the liquid phase.-->
+		<xsd:attribute name="waterKValueModel" type="string" default="Table" />
+		<!--waterViscosityTable => Name of a 2D table function of pressure [Pa] and temperature [K] giving the viscosity [Pa.s] of liquid water. It is blended into the aqueous phase viscosity by the water mole fraction. It requires the water density table.-->
+		<xsd:attribute name="waterViscosityTable" type="string" default="" />
+		<!--name => A name is required for any non-unique nodes-->
+		<xsd:attribute name="name" type="groupName" use="required" />
+	</xsd:complexType>
+	<xsd:complexType name="CompositionalTwoPhaseKValueThermalFluidLohrenzBrayClarkType">
+		<!--checkPVTTablesRanges => Enable (1) or disable (0) an error when the input pressure or temperature of the PVT tables is out of range.-->
+		<xsd:attribute name="checkPVTTablesRanges" type="integer" default="1" />
+		<!--componentAcentricFactor => Component acentric factors-->
+		<xsd:attribute name="componentAcentricFactor" type="real64_array" use="required" />
+		<!--componentBinaryCoeff => Table of binary interaction coefficients-->
+		<xsd:attribute name="componentBinaryCoeff" type="real64_array2d" default="{{0}}" />
+		<!--componentCriticalPressure => Component critical pressures-->
+		<xsd:attribute name="componentCriticalPressure" type="real64_array" use="required" />
+		<!--componentCriticalTemperature => Component critical temperatures-->
+		<xsd:attribute name="componentCriticalTemperature" type="real64_array" use="required" />
+		<!--componentCriticalVolume => Component critical volumes-->
+		<xsd:attribute name="componentCriticalVolume" type="real64_array" default="{0}" />
+		<!--componentHeatCapacityCoefficients => The polynomial coefficients for the specific heat capacity of each component.-->
+		<xsd:attribute name="componentHeatCapacityCoefficients" type="real64_array2d" use="required" />
+		<!--componentMolarWeight => Component molar weights [kg/mol]-->
+		<xsd:attribute name="componentMolarWeight" type="real64_array" use="required" />
+		<!--componentNames => List of component names-->
+		<xsd:attribute name="componentNames" type="string_array" use="required" />
+		<!--componentVolumeShift => Component volume shifts-->
+		<xsd:attribute name="componentVolumeShift" type="real64_array" default="{0}" />
+		<!--enthalpyReferenceTemperature => The reference temperature for enthalpy calculation-->
+		<xsd:attribute name="enthalpyReferenceTemperature" type="real64" default="298.15" />
+		<!--equationsOfState => List of equation of state types for each phase. Valid options:
+* PengRobinson
+* SoaveRedlichKwong
+* SoreideWhitson-->
+		<xsd:attribute name="equationsOfState" type="string_array" use="required" />
+		<!--kValueTables => List of k-value tables for each phase.-->
+		<xsd:attribute name="kValueTables" type="string_array" use="required" />
+		<!--phaseNames => List of fluid phases-->
+		<xsd:attribute name="phaseNames" type="groupNameRef_array" use="required" />
+		<!--pressureCoordinates => List of pressure values for interpolation of function values.-->
+		<xsd:attribute name="pressureCoordinates" type="real64_array" default="{0}" />
+		<!--referenceEnthalpy => The enthalpy of each component in each of the phases at the reference temperature.-->
+		<xsd:attribute name="referenceEnthalpy" type="real64_array2d" default="{{0}}" />
+		<!--temperatureCoordinates => List of temperature values for interpolation of function values.-->
+		<xsd:attribute name="temperatureCoordinates" type="real64_array" default="{0}" />
+		<!--viscosityMixingRule => Viscosity mixing rule to be used for Lohrenz-Bray-Clark computation. Valid options:
+* HerningZipperer
+* Wilke
+* Brokaw-->
+		<xsd:attribute name="viscosityMixingRule" type="string" default="HerningZipperer" />
+		<!--waterDensityTable => Name of a 2D table function of pressure [Pa] and temperature [K] giving the mass density [kg/m3] of liquid water. When set, it replaces the equation-of-state density of the water component in the aqueous phase.-->
+		<xsd:attribute name="waterDensityTable" type="string" default="" />
+		<!--waterEnthalpyTable => Name of a 2D table function of pressure [Pa] and temperature [K] giving the molar enthalpy [J/mol] of liquid water, on the same basis as the ideal-gas enthalpy (zero for ideal-gas steam at the reference temperature unless reference enthalpies are given). When set, it replaces the equation-of-state enthalpy of the water component in the aqueous phase.-->
+		<xsd:attribute name="waterEnthalpyTable" type="string" default="" />
+		<!--waterKValueModel => Source of the vapour k-value of the water component (the component named H2O). Valid options:
+* Table
+* SteamTable
+With SteamTable the entry of the water component in the vapour k-value tables is ignored and K = Psat(T)/P is used (IAPWS-IF97 saturation pressure). For three phases it is multiplied by the aqueous k-value of water, because all k-values are relative to the liquid phase.-->
+		<xsd:attribute name="waterKValueModel" type="string" default="Table" />
+		<!--waterViscosityTable => Name of a 2D table function of pressure [Pa] and temperature [K] giving the viscosity [Pa.s] of liquid water. It is blended into the aqueous phase viscosity by the water mole fraction. It requires the water density table.-->
+		<xsd:attribute name="waterViscosityTable" type="string" default="" />
+		<!--name => A name is required for any non-unique nodes-->
+		<xsd:attribute name="name" type="groupName" use="required" />
+	</xsd:complexType>
+	<xsd:complexType name="CompositionalTwoPhaseKValueThermalFluidPhillipsBrineType">
+		<!--checkPVTTablesRanges => Enable (1) or disable (0) an error when the input pressure or temperature of the PVT tables is out of range.-->
+		<xsd:attribute name="checkPVTTablesRanges" type="integer" default="1" />
+		<!--componentAcentricFactor => Component acentric factors-->
+		<xsd:attribute name="componentAcentricFactor" type="real64_array" use="required" />
+		<!--componentBinaryCoeff => Table of binary interaction coefficients-->
+		<xsd:attribute name="componentBinaryCoeff" type="real64_array2d" default="{{0}}" />
+		<!--componentCriticalPressure => Component critical pressures-->
+		<xsd:attribute name="componentCriticalPressure" type="real64_array" use="required" />
+		<!--componentCriticalTemperature => Component critical temperatures-->
+		<xsd:attribute name="componentCriticalTemperature" type="real64_array" use="required" />
+		<!--componentCriticalVolume => Component critical volumes-->
+		<xsd:attribute name="componentCriticalVolume" type="real64_array" default="{0}" />
+		<!--componentHeatCapacityCoefficients => The polynomial coefficients for the specific heat capacity of each component.-->
+		<xsd:attribute name="componentHeatCapacityCoefficients" type="real64_array2d" use="required" />
+		<!--componentMolarWeight => Component molar weights [kg/mol]-->
+		<xsd:attribute name="componentMolarWeight" type="real64_array" use="required" />
+		<!--componentNames => List of component names-->
+		<xsd:attribute name="componentNames" type="string_array" use="required" />
+		<!--componentVolumeShift => Component volume shifts-->
+		<xsd:attribute name="componentVolumeShift" type="real64_array" default="{0}" />
+		<!--enthalpyReferenceTemperature => The reference temperature for enthalpy calculation-->
+		<xsd:attribute name="enthalpyReferenceTemperature" type="real64" default="298.15" />
+		<!--equationsOfState => List of equation of state types for each phase. Valid options:
+* PengRobinson
+* SoaveRedlichKwong
+* SoreideWhitson-->
+		<xsd:attribute name="equationsOfState" type="string_array" use="required" />
+		<!--kValueTables => List of k-value tables for each phase.-->
+		<xsd:attribute name="kValueTables" type="string_array" use="required" />
+		<!--phaseNames => List of fluid phases-->
+		<xsd:attribute name="phaseNames" type="groupNameRef_array" use="required" />
+		<!--pressureCoordinates => List of pressure values for interpolation of function values.-->
+		<xsd:attribute name="pressureCoordinates" type="real64_array" default="{0}" />
+		<!--referenceEnthalpy => The enthalpy of each component in each of the phases at the reference temperature.-->
+		<xsd:attribute name="referenceEnthalpy" type="real64_array2d" default="{{0}}" />
+		<!--salinity => Brine salinity-->
+		<xsd:attribute name="salinity" type="real64" default="0" />
+		<!--saltMolarWeight => The molar weight for the salt component-->
+		<xsd:attribute name="saltMolarWeight" type="real64" default="0.05844" />
+		<!--temperatureCoordinates => List of temperature values for interpolation of function values.-->
+		<xsd:attribute name="temperatureCoordinates" type="real64_array" default="{0}" />
+		<!--viscosityMixingRule => Viscosity mixing rule to be used for Lohrenz-Bray-Clark computation. Valid options:
+* HerningZipperer
+* Wilke
+* Brokaw-->
+		<xsd:attribute name="viscosityMixingRule" type="string" default="HerningZipperer" />
+		<!--waterCompressibility => The compressibility of pure water.-->
+		<xsd:attribute name="waterCompressibility" type="real64" default="4.5e-10" />
+		<!--waterDensityTable => Name of a 2D table function of pressure [Pa] and temperature [K] giving the mass density [kg/m3] of liquid water. When set, it replaces the equation-of-state density of the water component in the aqueous phase.-->
+		<xsd:attribute name="waterDensityTable" type="string" default="" />
+		<!--waterEnthalpyTable => Name of a 2D table function of pressure [Pa] and temperature [K] giving the molar enthalpy [J/mol] of liquid water, on the same basis as the ideal-gas enthalpy (zero for ideal-gas steam at the reference temperature unless reference enthalpies are given). When set, it replaces the equation-of-state enthalpy of the water component in the aqueous phase.-->
+		<xsd:attribute name="waterEnthalpyTable" type="string" default="" />
+		<!--waterKValueModel => Source of the vapour k-value of the water component (the component named H2O). Valid options:
+* Table
+* SteamTable
+With SteamTable the entry of the water component in the vapour k-value tables is ignored and K = Psat(T)/P is used (IAPWS-IF97 saturation pressure). For three phases it is multiplied by the aqueous k-value of water, because all k-values are relative to the liquid phase.-->
+		<xsd:attribute name="waterKValueModel" type="string" default="Table" />
+		<!--waterViscosityTable => Name of a 2D table function of pressure [Pa] and temperature [K] giving the viscosity [Pa.s] of liquid water. It is blended into the aqueous phase viscosity by the water mole fraction. It requires the water density table.-->
+		<xsd:attribute name="waterViscosityTable" type="string" default="" />
 		<!--name => A name is required for any non-unique nodes-->
 		<xsd:attribute name="name" type="groupName" use="required" />
 	</xsd:complexType>
@@ -8437,24 +8671,24 @@ If you want to do a three-phase simulation, please use instead wettingIntermedia
 		<xsd:attribute name="name" type="groupName" use="required" />
 	</xsd:complexType>
 	<xsd:complexType name="ModifiedCamClayType">
+		<!--defaultBulkModulus => Default Bulk Modulus Parameter-->
+		<xsd:attribute name="defaultBulkModulus" type="real64" default="-1" />
 		<!--defaultCslSlope => Slope of the critical state line-->
 		<xsd:attribute name="defaultCslSlope" type="real64" default="1" />
 		<!--defaultDensity => Default Material Density-->
 		<xsd:attribute name="defaultDensity" type="real64" use="required" />
 		<!--defaultDrainedLinearTEC => Default Linear Thermal Expansion Coefficient of the Solid Rock Frame-->
 		<xsd:attribute name="defaultDrainedLinearTEC" type="real64" default="0" />
+		<!--defaultHardening => Recompresion Index-->
+		<xsd:attribute name="defaultHardening" type="real64" default="0.002" />
+		<!--defaultPoissonRatio => Default Poisson's Ratio-->
+		<xsd:attribute name="defaultPoissonRatio" type="real64" default="-1" />
 		<!--defaultPreConsolidationPressure => Initial preconsolidation pressure-->
 		<xsd:attribute name="defaultPreConsolidationPressure" type="real64" default="-1.5" />
-		<!--defaultRecompressionIndex => Recompresion Index-->
-		<xsd:attribute name="defaultRecompressionIndex" type="real64" default="0.002" />
-		<!--defaultRefPressure => Reference Pressure-->
-		<xsd:attribute name="defaultRefPressure" type="real64" default="-1" />
-		<!--defaultRefStrainVol => Reference Volumetric Strain-->
-		<xsd:attribute name="defaultRefStrainVol" type="real64" default="0" />
-		<!--defaultShearModulus => Elastic Shear Modulus Parameter-->
+		<!--defaultShearModulus => Default Shear Modulus Parameter-->
 		<xsd:attribute name="defaultShearModulus" type="real64" default="-1" />
-		<!--defaultVirginCompressionIndex => Virgin compression index-->
-		<xsd:attribute name="defaultVirginCompressionIndex" type="real64" default="0.005" />
+		<!--defaultYoungModulus => Default Young's Modulus-->
+		<xsd:attribute name="defaultYoungModulus" type="real64" default="-1" />
 		<!--name => A name is required for any non-unique nodes-->
 		<xsd:attribute name="name" type="groupName" use="required" />
 	</xsd:complexType>
@@ -9308,12 +9542,12 @@ The expected format is "{ waterMax, oilMax }", in that order-->
 		<xsd:attribute name="defaultHardeningRate" type="real64" default="0" />
 		<!--defaultPoissonRatio => Default Poisson's Ratio-->
 		<xsd:attribute name="defaultPoissonRatio" type="real64" default="-1" />
+		<!--defaultRelaxationTime => Default Duvaut-Lions relaxation time (per-element values default to this; may be overwritten by mesh import)-->
+		<xsd:attribute name="defaultRelaxationTime" type="real64" use="required" />
 		<!--defaultShearModulus => Default Shear Modulus Parameter-->
 		<xsd:attribute name="defaultShearModulus" type="real64" default="-1" />
 		<!--defaultYoungModulus => Default Young's Modulus-->
 		<xsd:attribute name="defaultYoungModulus" type="real64" default="-1" />
-		<!--relaxationTime => Relaxation time-->
-		<xsd:attribute name="relaxationTime" type="real64" use="required" />
 		<!--name => A name is required for any non-unique nodes-->
 		<xsd:attribute name="name" type="groupName" use="required" />
 	</xsd:complexType>
@@ -9334,38 +9568,38 @@ The expected format is "{ waterMax, oilMax }", in that order-->
 		<xsd:attribute name="defaultInitialFrictionAngle" type="real64" default="30" />
 		<!--defaultPoissonRatio => Default Poisson's Ratio-->
 		<xsd:attribute name="defaultPoissonRatio" type="real64" default="-1" />
+		<!--defaultRelaxationTime => Default Duvaut-Lions relaxation time (per-element values default to this; may be overwritten by mesh import)-->
+		<xsd:attribute name="defaultRelaxationTime" type="real64" use="required" />
 		<!--defaultResidualFrictionAngle => Residual friction angle (degrees)-->
 		<xsd:attribute name="defaultResidualFrictionAngle" type="real64" default="30" />
 		<!--defaultShearModulus => Default Shear Modulus Parameter-->
 		<xsd:attribute name="defaultShearModulus" type="real64" default="-1" />
 		<!--defaultYoungModulus => Default Young's Modulus-->
 		<xsd:attribute name="defaultYoungModulus" type="real64" default="-1" />
-		<!--relaxationTime => Relaxation time-->
-		<xsd:attribute name="relaxationTime" type="real64" use="required" />
 		<!--name => A name is required for any non-unique nodes-->
 		<xsd:attribute name="name" type="groupName" use="required" />
 	</xsd:complexType>
 	<xsd:complexType name="ViscoModifiedCamClayType">
+		<!--defaultBulkModulus => Default Bulk Modulus Parameter-->
+		<xsd:attribute name="defaultBulkModulus" type="real64" default="-1" />
 		<!--defaultCslSlope => Slope of the critical state line-->
 		<xsd:attribute name="defaultCslSlope" type="real64" default="1" />
 		<!--defaultDensity => Default Material Density-->
 		<xsd:attribute name="defaultDensity" type="real64" use="required" />
 		<!--defaultDrainedLinearTEC => Default Linear Thermal Expansion Coefficient of the Solid Rock Frame-->
 		<xsd:attribute name="defaultDrainedLinearTEC" type="real64" default="0" />
+		<!--defaultHardening => Recompresion Index-->
+		<xsd:attribute name="defaultHardening" type="real64" default="0.002" />
+		<!--defaultPoissonRatio => Default Poisson's Ratio-->
+		<xsd:attribute name="defaultPoissonRatio" type="real64" default="-1" />
 		<!--defaultPreConsolidationPressure => Initial preconsolidation pressure-->
 		<xsd:attribute name="defaultPreConsolidationPressure" type="real64" default="-1.5" />
-		<!--defaultRecompressionIndex => Recompresion Index-->
-		<xsd:attribute name="defaultRecompressionIndex" type="real64" default="0.002" />
-		<!--defaultRefPressure => Reference Pressure-->
-		<xsd:attribute name="defaultRefPressure" type="real64" default="-1" />
-		<!--defaultRefStrainVol => Reference Volumetric Strain-->
-		<xsd:attribute name="defaultRefStrainVol" type="real64" default="0" />
-		<!--defaultShearModulus => Elastic Shear Modulus Parameter-->
+		<!--defaultRelaxationTime => Default Duvaut-Lions relaxation time (per-element values default to this; may be overwritten by mesh import)-->
+		<xsd:attribute name="defaultRelaxationTime" type="real64" use="required" />
+		<!--defaultShearModulus => Default Shear Modulus Parameter-->
 		<xsd:attribute name="defaultShearModulus" type="real64" default="-1" />
-		<!--defaultVirginCompressionIndex => Virgin compression index-->
-		<xsd:attribute name="defaultVirginCompressionIndex" type="real64" default="0.005" />
-		<!--relaxationTime => Relaxation time-->
-		<xsd:attribute name="relaxationTime" type="real64" use="required" />
+		<!--defaultYoungModulus => Default Young's Modulus-->
+		<xsd:attribute name="defaultYoungModulus" type="real64" default="-1" />
 		<!--name => A name is required for any non-unique nodes-->
 		<xsd:attribute name="name" type="groupName" use="required" />
 	</xsd:complexType>

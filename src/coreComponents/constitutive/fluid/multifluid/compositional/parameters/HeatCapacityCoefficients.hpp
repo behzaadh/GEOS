@@ -46,12 +46,16 @@ public:
     static constexpr char const * enthalpyReferenceTemperatureString() { return "enthalpyReferenceTemperature"; }
     static constexpr char const * referenceEnthalpyString() { return "referenceEnthalpy"; }
     static constexpr char const * componentHeatCapacityCoefficientsString() { return "componentHeatCapacityCoefficients"; }
+    static constexpr char const * waterEnthalpyTableString() { return "waterEnthalpyTable"; }
   };
 
   real64 m_referenceTemperature{298.15};
   array2d< real64 > m_referenceEnthalpy;
   array2d< real64 > m_coefficients;
   array1d< PhaseType > m_phaseTypes;
+
+  /// Name of the optional (pressure, temperature) table of the molar enthalpy of liquid water
+  string m_waterEnthalpyTableName;
 
 protected:
   void registerParametersImpl( MultiFluidBase * fluid ) override;

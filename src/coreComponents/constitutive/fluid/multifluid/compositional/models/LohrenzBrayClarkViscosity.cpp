@@ -19,7 +19,9 @@
 
 #include "LohrenzBrayClarkViscosity.hpp"
 #include "constitutive/fluid/multifluid/compositional/parameters/CriticalVolume.hpp"
+#include "constitutive/fluid/multifluid/compositional/parameters/WaterPropertyTables.hpp"
 #include "constitutive/fluid/multifluid/MultiFluidBase.hpp"
+#include "functions/FunctionManager.hpp"
 
 namespace geos
 {
@@ -31,9 +33,15 @@ namespace compositional
 {
 
 LohrenzBrayClarkViscosityUpdate::LohrenzBrayClarkViscosityUpdate( MixingType const mixing_type,
-                                                                  arrayView1d< real64 const > const & componentCriticalVolume )
+                                                                  arrayView1d< real64 const > const & componentCriticalVolume,
+                                                                  integer const waterIndex,
+                                                                  PressureTemperatureTable const & waterDensityTable,
+                                                                  PressureTemperatureTable const & waterViscosityTable )
   : m_mixing_type( mixing_type ),
-  m_componentCriticalVolume( componentCriticalVolume )
+  m_componentCriticalVolume( componentCriticalVolume ),
+  m_waterIndex( waterIndex ),
+  m_waterDensityTable( waterDensityTable ),
+  m_waterViscosityTable( waterViscosityTable )
 {}
 
 LohrenzBrayClarkViscosity::LohrenzBrayClarkViscosity( string const & name,
@@ -43,7 +51,14 @@ LohrenzBrayClarkViscosity::LohrenzBrayClarkViscosity( string const & name,
   FunctionBase( name, componentProperties ),
   m_parameters( modelParameters )
 {
-  GEOS_UNUSED_VAR( phaseIndex );
+  // The tabulated water viscosity only applies to the aqueous phase
+  WaterPropertyTables const * waterTables = modelParameters.get< WaterPropertyTables >();
+  if( waterTables != nullptr &&
+      !waterTables->m_waterViscosityTableName.empty() &&
+      waterTables->isAqueousPhase( phaseIndex ) )
+  {
+    m_waterIndex = WaterPropertyTables::findWaterIndex( componentProperties );
+  }
 }
 
 LohrenzBrayClarkViscosity::KernelWrapper
@@ -52,7 +67,21 @@ LohrenzBrayClarkViscosity::createKernelWrapper() const
   Parameters const * parameters = m_parameters.get< Parameters >();
   CriticalVolume const * criticalVolume = m_parameters.get< CriticalVolume >();
   auto const mixingType = EnumStrings< LohrenzBrayClarkViscosityUpdate::MixingType >::fromString( parameters->m_componentMixingType );
-  return KernelWrapper( mixingType, criticalVolume->m_componentCriticalVolume );
+
+  PressureTemperatureTable waterDensityTable;
+  PressureTemperatureTable waterViscosityTable;
+  if( 0 <= m_waterIndex )
+  {
+    WaterPropertyTables const * waterTables = m_parameters.get< WaterPropertyTables >();
+    FunctionManager const & functionManager = FunctionManager::getInstance();
+    TableFunction const * const densityTable = functionManager.getGroupPointer< TableFunction >( waterTables->m_waterDensityTableName );
+    TableFunction const * const viscosityTable = functionManager.getGroupPointer< TableFunction >( waterTables->m_waterViscosityTableName );
+    GEOS_ERROR_IF( densityTable == nullptr || viscosityTable == nullptr,
+                   GEOS_FMT( "{}: water density or viscosity table function not found.", m_functionName ) );
+    waterDensityTable = PressureTemperatureTable( *densityTable );
+    waterViscosityTable = PressureTemperatureTable( *viscosityTable );
+  }
+  return KernelWrapper( mixingType, criticalVolume->m_componentCriticalVolume, m_waterIndex, waterDensityTable, waterViscosityTable );
 }
 
 std::unique_ptr< ModelParameters >
@@ -62,7 +91,7 @@ LohrenzBrayClarkViscosity::createParameters( std::unique_ptr< ModelParameters > 
   {
     return parameters;
   }
-  return std::make_unique< Parameters >( CriticalVolume::create( std::move( parameters )) );
+  return std::make_unique< Parameters >( CriticalVolume::create( WaterPropertyTables::create( std::move( parameters ) ) ) );
 }
 
 LohrenzBrayClarkViscosity::Parameters::Parameters( std::unique_ptr< ModelParameters > parameters ):

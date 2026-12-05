@@ -121,6 +121,17 @@ Parameters
 
 * ``viscosityMixingRule``: Defines the dilute gas mixing rule. Valid options are ``HerningZipperer``, ``Wilke``, or ``Brokaw``.
 * ``componentCriticalVolume``: The critical volumes of each component, required for the reduced density calculation. Unit: [m^3/mol].
+* ``waterViscosityTable``: (Optional) Name of a two-dimensional table function of pressure [Pa] and temperature [K] giving the viscosity [Pa.s] of liquid water. It requires ``waterDensityTable``. See below.
+
+Tabulated water viscosity in the aqueous phase
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The Lohrenz-Bray-Clark correlation is not accurate for liquid water (about 50% too low at 10 C and 20% too high at 110 C). When ``waterViscosityTable`` is given, the viscosity of the aqueous phase is blended with the tabulated water viscosity :math:`\mu_w^{tab}(P,T)` by the water mole fraction :math:`x_w`:
+
+.. math::
+    \mu = \mu_{LBC}(x) \left( \frac{\mu_w^{tab}(P,T)}{\mu_{LBC}^{pure}(P,T)} \right)^{x_w}
+
+where :math:`\mu_{LBC}^{pure}` is the correlation for pure water evaluated at the tabulated water density, which is why ``waterDensityTable`` is required. Pure water recovers the table exactly and the other phases are unchanged.
 
 Phillips brine viscosity model
 ------------------------------

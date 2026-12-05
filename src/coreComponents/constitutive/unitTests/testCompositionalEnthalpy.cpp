@@ -22,6 +22,12 @@
 #include "TestFluid.hpp"
 #include "TestFluidUtilities.hpp"
 
+#include "functions/FunctionManager.hpp"
+#include "functions/TableFunction.hpp"
+#include "common/Units.hpp"
+
+#include <conduit.hpp>
+
 using namespace geos::constitutive::compositional;
 
 namespace geos
@@ -416,6 +422,205 @@ INSTANTIATE_TEST_SUITE_P(
 );
 
 /* UNCRUSTIFY-ON */
+
+// Aqueous-phase water enthalpy taken from a (pressure, temperature) table
+class WaterEnthalpyTableTest : public ::testing::Test
+{
+  static constexpr integer numComps = 6;
+  static constexpr integer numDofs = numComps + 2;
+  static constexpr integer waterIndex = 2;
+  static constexpr integer liquidPhase = 0;
+  static constexpr integer aqueousPhase = 2;
+  static constexpr real64 relTol = 1.0e-8;
+  static constexpr real64 absTol = 1.0e-7;
+  using Deriv = geos::constitutive::multifluid::DerivativeOffset;
+
+  // Table is linear in P and T so that interpolation is exact
+  static real64 tableValue( real64 const p, real64 const t )
+  {
+    return -2.0e4 + 75.0 * (t - 300.0) + 2.0e-6 * (p - 1.0e7);
+  }
+
+public:
+  WaterEnthalpyTableTest()
+    : m_parent( "parent", m_node ),
+    m_fluid( FluidData< numComps >::createFluid() )
+  {
+    m_functionManager = std::make_unique< FunctionManager >( "FunctionManager", &m_parent );
+
+    array1d< real64_array > coordinates( 2 );
+    for( real64 const p : {1.0e6, 5.0e6, 2.0e7, 5.0e7} )
+    {
+      coordinates[0].emplace_back( p );
+    }
+    for( real64 const t : {280.0, 320.0, 400.0} )
+    {
+      coordinates[1].emplace_back( t );
+    }
+    real64_array values;
+    for( real64 const t : coordinates[1] )
+    {
+      for( real64 const p : coordinates[0] )
+      {
+        values.emplace_back( tableValue( p, t ) );
+      }
+    }
+    auto * table = dynamicCast< TableFunction * >( FunctionManager::getInstance().createChild( "TableFunction", m_tableName ) );
+    table->setInputVarNames( {"pressure", "temperature"} );
+    table->setTableCoordinates( coordinates, {units::Pressure, units::Temperature} );
+    table->setTableValues( values, units::Dimensionless );
+    table->setInterpolationMethod( TableFunction::InterpolationType::Linear );
+    table->initializeFunction();
+
+    ComponentProperties const & componentProperties = m_fluid->getComponentProperties();
+    m_parameters = CompositionalEnthalpy::createParameters( std::make_unique< ModelParameters >() );
+    auto * equationOfState = const_cast< EquationOfState * >(m_parameters->get< EquationOfState >());
+    for( integer ip = 0; ip < 3; ++ip )
+    {
+      equationOfState->m_equationsOfStateNames.emplace_back( "PengRobinson" );
+    }
+    m_coefficients = const_cast< HeatCapacityCoefficients * >(m_parameters->get< HeatCapacityCoefficients >());
+    FluidData< numComps >::populateCoefficients( m_coefficients );
+    m_coefficients->m_referenceEnthalpy.resize( 3, numComps );
+    m_coefficients->m_referenceEnthalpy.zero();
+    m_coefficients->m_phaseTypes.resize( 3 );
+    m_coefficients->m_phaseTypes[0] = PhaseType::LIQUID;
+    m_coefficients->m_phaseTypes[1] = PhaseType::VAPOUR;
+    m_coefficients->m_phaseTypes[2] = PhaseType::AQUEOUS;
+
+    // Models created before the table name is set do not use the table
+    m_baseAqueous = std::make_unique< CompositionalEnthalpy >( "baseAqueous", componentProperties, aqueousPhase, *m_parameters );
+    m_baseLiquid = std::make_unique< CompositionalEnthalpy >( "baseLiquid", componentProperties, liquidPhase, *m_parameters );
+    m_coefficients->m_waterEnthalpyTableName = m_tableName;
+    m_tableAqueous = std::make_unique< CompositionalEnthalpy >( "tableAqueous", componentProperties, aqueousPhase, *m_parameters );
+    m_tableLiquid = std::make_unique< CompositionalEnthalpy >( "tableLiquid", componentProperties, liquidPhase, *m_parameters );
+  }
+
+  void evaluate( CompositionalEnthalpy const & model,
+                 real64 const pressure,
+                 real64 const temperature,
+                 arraySlice1d< real64 const > const & composition,
+                 bool const useMass,
+                 real64 & enthalpy,
+                 arraySlice1d< real64 > const & derivs ) const
+  {
+    auto componentProperties = m_fluid->createKernelWrapper();
+    model.createKernelWrapper().compute( componentProperties, pressure, temperature, composition, enthalpy, derivs, useMass );
+  }
+
+  void testPureWater()
+  {
+    stackArray1d< real64, numComps > composition( numComps );
+    composition.zero();
+    composition[waterIndex] = 1.0;
+    stackArray1d< real64, numDofs > derivs( numDofs );
+    real64 enthalpy = 0.0;
+    real64 const pressure = 1.2e7;
+    real64 const temperature = 355.0;
+    evaluate( *m_tableAqueous, pressure, temperature, composition.toSliceConst(), false, enthalpy, derivs.toSlice() );
+    checkRelativeError( enthalpy, tableValue( pressure, temperature ), relTol, absTol );
+    checkRelativeError( derivs[Deriv::dP], 2.0e-6, relTol, absTol );
+    checkRelativeError( derivs[Deriv::dT], 75.0, relTol, absTol );
+  }
+
+  void testMixture()
+  {
+    stackArray1d< real64, numComps > composition;
+    TestFluid< numComps >::createArray( composition, Feed< numComps >{0.01, 0.002, 0.9, 0.05, 0.03, 0.008} );
+    stackArray1d< real64, numComps > pure( numComps );
+    pure.zero();
+    pure[waterIndex] = 1.0;
+    stackArray1d< real64, numDofs > derivs( numDofs );
+    real64 const pressure = 3.0e7;
+    real64 const temperature = 340.0;
+
+    real64 base = 0.0;
+    real64 basePure = 0.0;
+    evaluate( *m_baseAqueous, pressure, temperature, composition.toSliceConst(), false, base, derivs.toSlice() );
+    evaluate( *m_baseAqueous, pressure, temperature, pure.toSliceConst(), false, basePure, derivs.toSlice() );
+
+    real64 enthalpy = 0.0;
+    evaluate( *m_tableAqueous, pressure, temperature, composition.toSliceConst(), false, enthalpy, derivs.toSlice() );
+    real64 const expected = base + composition[waterIndex] * (tableValue( pressure, temperature ) - basePure);
+    checkRelativeError( enthalpy, expected, relTol, absTol );
+
+    // Phases other than the aqueous phase are unchanged
+    real64 liquidBase = 0.0;
+    real64 liquidTable = 0.0;
+    evaluate( *m_baseLiquid, pressure, temperature, composition.toSliceConst(), false, liquidBase, derivs.toSlice() );
+    evaluate( *m_tableLiquid, pressure, temperature, composition.toSliceConst(), false, liquidTable, derivs.toSlice() );
+    checkRelativeError( liquidTable, liquidBase, relTol, absTol );
+  }
+
+  void testDerivatives( bool const useMass )
+  {
+    stackArray1d< real64, numComps > composition;
+    TestFluid< numComps >::createArray( composition, Feed< numComps >{0.01, 0.002, 0.9, 0.05, 0.03, 0.008} );
+    real64 const pressure = 3.0e7;
+    real64 const temperature = 340.0;
+    real64 enthalpy = 0.0;
+    stackArray1d< real64, numDofs > derivs( numDofs );
+    stackArray1d< real64, numDofs > tempDerivs( numDofs );
+    evaluate( *m_tableAqueous, pressure, temperature, composition.toSliceConst(), useMass, enthalpy, derivs.toSlice() );
+
+    internal::testNumericalDerivative(
+      pressure, 1.0e-4 * pressure, derivs[Deriv::dP],
+      [&]( real64 const p ){
+      real64 h = 0.0;
+      evaluate( *m_tableAqueous, p, temperature, composition.toSliceConst(), useMass, h, tempDerivs.toSlice() );
+      return h;
+    } );
+    internal::testNumericalDerivative(
+      temperature, 1.0e-5 * temperature, derivs[Deriv::dT],
+      [&]( real64 const t ){
+      real64 h = 0.0;
+      evaluate( *m_tableAqueous, pressure, t, composition.toSliceConst(), useMass, h, tempDerivs.toSlice() );
+      return h;
+    } );
+    for( integer ic = 0; ic < numComps; ++ic )
+    {
+      internal::testNumericalDerivative(
+        0.0, 1.0e-6, derivs[Deriv::dC+ic],
+        [&]( real64 const z ){
+        real64 const zOld = composition[ic];
+        composition[ic] += z;
+        real64 h = 0.0;
+        evaluate( *m_tableAqueous, pressure, temperature, composition.toSliceConst(), useMass, h, tempDerivs.toSlice() );
+        composition[ic] = zOld;
+        return h;
+      } );
+    }
+  }
+
+protected:
+  string const m_tableName{"waterEnthalpyTestTable"};
+  conduit::Node m_node;
+  dataRepository::Group m_parent;
+  std::unique_ptr< FunctionManager > m_functionManager{};
+  std::unique_ptr< TestFluid< numComps > > m_fluid{};
+  std::unique_ptr< ModelParameters > m_parameters{};
+  HeatCapacityCoefficients * m_coefficients{};
+  std::unique_ptr< CompositionalEnthalpy > m_baseAqueous{};
+  std::unique_ptr< CompositionalEnthalpy > m_baseLiquid{};
+  std::unique_ptr< CompositionalEnthalpy > m_tableAqueous{};
+  std::unique_ptr< CompositionalEnthalpy > m_tableLiquid{};
+};
+
+TEST_F( WaterEnthalpyTableTest, pureWaterRecoversTable )
+{
+  testPureWater();
+}
+
+TEST_F( WaterEnthalpyTableTest, mixtureCorrection )
+{
+  testMixture();
+}
+
+TEST_F( WaterEnthalpyTableTest, derivatives )
+{
+  testDerivatives( false );
+  testDerivatives( true );
+}
 
 } // testing
 

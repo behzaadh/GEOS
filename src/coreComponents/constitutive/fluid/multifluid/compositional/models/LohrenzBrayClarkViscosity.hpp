@@ -22,6 +22,7 @@
 
 #include "FunctionBase.hpp"
 #include "constitutive/fluid/multifluid/MultiFluidConstants.hpp"
+#include "constitutive/fluid/multifluid/compositional/functions/PressureTemperatureTable.hpp"
 #include "common/format/EnumStrings.hpp"
 
 namespace geos
@@ -52,7 +53,16 @@ public:
 
 public:
   LohrenzBrayClarkViscosityUpdate( MixingType const mixing_type,
-                                   arrayView1d< real64 const > const & componentCriticalVolume );
+                                   arrayView1d< real64 const > const & componentCriticalVolume,
+                                   integer const waterIndex,
+                                   PressureTemperatureTable const & waterDensityTable,
+                                   PressureTemperatureTable const & waterViscosityTable );
+
+  void move( LvArray::MemorySpace const space, bool const touch ) override
+  {
+    m_waterDensityTable.move( space, touch );
+    m_waterViscosityTable.move( space, touch );
+  }
 
   template< integer USD1, integer USD2 >
   GEOS_HOST_DEVICE
@@ -261,6 +271,42 @@ private:
   MixingType m_mixing_type;
   arrayView1d< real64 const > m_componentCriticalVolume;
 
+  /// Index of the water component whose viscosity comes from the table, or -1
+  integer const m_waterIndex{-1};
+  PressureTemperatureTable m_waterDensityTable;
+  PressureTemperatureTable m_waterViscosityTable;
+
+private:
+  /**
+   * @brief Lohrenz-Bray-Clark viscosity of the phase, without any tabulated water property
+   */
+  template< integer USD1, integer USD2 >
+  GEOS_HOST_DEVICE
+  void computeBaseViscosity( ComponentProperties::KernelWrapper const & componentProperties,
+                             real64 const & pressure,
+                             real64 const & temperature,
+                             arraySlice1d< real64 const, USD1 > const & phaseComposition,
+                             real64 const & density,
+                             arraySlice1d< real64 const, USD2 > const & dDensity,
+                             real64 & viscosity,
+                             arraySlice1d< real64, USD2 > const & dViscosity,
+                             bool useMass ) const;
+
+  /**
+   * @brief Blend the tabulated water viscosity into the phase viscosity
+   * @details The viscosity is multiplied by (mu_table/mu_LBC_pure_water)^x_w, where the pure-water LBC viscosity is
+   *          evaluated at the tabulated water density. Pure water recovers the table exactly.
+   */
+  template< integer USD1, integer USD2 >
+  GEOS_HOST_DEVICE
+  void addWaterTableCorrection( ComponentProperties::KernelWrapper const & componentProperties,
+                                real64 const & pressure,
+                                real64 const & temperature,
+                                arraySlice1d< real64 const, USD1 > const & phaseComposition,
+                                real64 & viscosity,
+                                arraySlice1d< real64, USD2 > const & dViscosity,
+                                bool useMass ) const;
+
 private:
   // Conversion factor from cP to Pa.s
   static constexpr real64 CP_TO_PAS = 1.0e-3;
@@ -316,6 +362,7 @@ private:
 
 private:
   ModelParameters const & m_parameters;
+  integer m_waterIndex{-1};
 };
 
 /// Declare strings associated with enumeration values.

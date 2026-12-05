@@ -30,6 +30,8 @@
 #include "constitutive/fluid/multifluid/compositional/functions/CubicEOSPhaseModel.hpp"
 #include "constitutive/fluid/multifluid/compositional/functions/SoreideWhitsonEOSPhaseModel.hpp"
 
+#include "functions/TableFunction.hpp"
+
 namespace geos
 {
 
@@ -51,7 +53,16 @@ public:
                                EquationOfStateType const equationOfState,
                                real64 const refTemperature,
                                arrayView2d< real64 const > const & referenceEnthalpy,
-                               arrayView2d< real64 const > const & coefficients );
+                               arrayView2d< real64 const > const & coefficients,
+                               integer const waterIndex,
+                               TableFunction::KernelWrapper const & waterEnthalpyTable,
+                               integer const pressureIndex,
+                               integer const temperatureIndex );
+
+  void move( LvArray::MemorySpace const space, bool const touch ) override
+  {
+    m_waterEnthalpyTable.move( space, touch );
+  }
 
   template< integer USD1, integer USD2 >
   GEOS_HOST_DEVICE
@@ -106,6 +117,19 @@ public:
                                          PhaseType const & phaseType ) const;
 
 private:
+  /**
+   * @brief Replace the equation-of-state enthalpy of pure water in the mixture enthalpy by the tabulated value
+   * @details Adds x_w (h_table - h_pure_water) to the enthalpy so that pure water recovers the table exactly
+   */
+  template< integer USD1, integer USD2 >
+  GEOS_HOST_DEVICE
+  void addWaterTableCorrection( ComponentProperties::KernelWrapper const & componentProperties,
+                                real64 const & pressure,
+                                real64 const & temperature,
+                                arraySlice1d< real64 const, USD1 > const & phaseComposition,
+                                real64 & enthalpy,
+                                arraySlice1d< real64, USD2 > const & dEnthalpy ) const;
+
   integer const m_phaseIndex{-1};
   integer const m_vapourIndex{-1};
   PhaseType const m_phaseType;
@@ -113,6 +137,12 @@ private:
   real64 const m_refTemperature;
   arrayView2d< real64 const > const m_referenceEnthalpy;
   arrayView2d< real64 const > const m_coefficients;
+
+  /// Index of the water component whose enthalpy comes from the table, or -1
+  integer const m_waterIndex{-1};
+  TableFunction::KernelWrapper m_waterEnthalpyTable;
+  integer const m_pressureIndex{0};
+  integer const m_temperatureIndex{1};
 };
 
 class CompositionalEnthalpy : public FunctionBase
@@ -147,6 +177,7 @@ private:
   integer m_vapourIndex{-1};
   PhaseType m_phaseType;
   EquationOfStateType m_equationOfState;
+  integer m_waterIndex{-1};
   arrayView1d< real64 const > m_criticalTemperature;
   HeatCapacityCoefficients const * const m_heatCapacityCoefficients{nullptr};
 };
@@ -219,6 +250,12 @@ void CompositionalEnthalpyUpdate::compute(
     dEnthalpy[idof] += dhEosEnthalpy[idof];
   }
 
+  // 4. Use the tabulated enthalpy for the water component
+  if( 0 <= m_waterIndex )
+  {
+    addWaterTableCorrection( componentProperties, pressure, temperature, phaseComposition, enthalpy, dEnthalpy );
+  }
+
   // In the mass formulation, the enthalpy will be required to be (annoyingly) in J/kg. The
   // composition however is preconverted to molar composition before we get to this point.
   // The derivatives will also be output in molar composition and conversion is done at a
@@ -280,8 +317,9 @@ void CompositionalEnthalpyUpdate::calculateEquationOfStateEnthalpy(
                                                        componentProperties.m_componentBinaryCoeff.toSliceConst(),
                                                        derivs.toSliceConst() );
 
-  typename EOS::SelectedRoot const root = phaseType == PhaseType::LIQUID ?
-                                          EOS::SelectedRoot::MINIMUM : EOS::SelectedRoot::MAXIMUM;
+  // Oil and aqueous are both liquid-like and must use the dense (smallest-Z) root
+  typename EOS::SelectedRoot const root = phaseType == PhaseType::VAPOUR  ?
+                                          EOS::SelectedRoot::MAXIMUM  : EOS::SelectedRoot::MINIMUM;
 
   EOS::initialiseStack( numComps, pressure, temperature, componentProperties, stack );
   EOS::computeMixtureCoefficients( numComps, phaseComposition, stack );
@@ -294,6 +332,61 @@ void CompositionalEnthalpyUpdate::calculateEquationOfStateEnthalpy(
                                                enthalpy,
                                                dEnthalpy,
                                                root );
+}
+
+template< integer USD1, integer USD2 >
+GEOS_HOST_DEVICE
+void CompositionalEnthalpyUpdate::addWaterTableCorrection(
+  ComponentProperties::KernelWrapper const & componentProperties,
+  real64 const & pressure,
+  real64 const & temperature,
+  arraySlice1d< real64 const, USD1 > const & phaseComposition,
+  real64 & enthalpy,
+  arraySlice1d< real64, USD2 > const & dEnthalpy ) const
+{
+  constexpr integer maxNumDof = MultiFluidConstants::MAX_NUM_COMPONENTS + 2;
+  integer const numComps = componentProperties.m_componentMolarWeight.size();
+  integer const numDofs = numComps + 2;
+  integer const iw = m_waterIndex;
+
+  // Pure-water enthalpy from the ideal polynomial (same selection as the mixture) plus the EoS departure
+  real64 hPure = 0.0;
+  real64 cpPure = 0.0;
+  evaluatePolynomial( temperature - m_refTemperature, m_coefficients[iw], hPure, cpPure );
+  bool const useVapourReference = componentProperties.m_componentCriticalTemperature[iw] < temperature && 0 <= m_vapourIndex;
+  hPure += m_referenceEnthalpy( useVapourReference ? m_vapourIndex : m_phaseIndex, iw );
+
+  stackArray1d< real64, MultiFluidConstants::MAX_NUM_COMPONENTS > pureComposition( numComps );
+  LvArray::forValuesInSlice( pureComposition.toSlice(), setZero );
+  pureComposition[iw] = 1.0;
+  real64 hEos = 0.0;
+  stackArray1d< real64, maxNumDof > dhEos( numDofs );
+  LvArray::forValuesInSlice( dhEos.toSlice(), setZero );
+  selectEquationOfState( m_equationOfState, [&]( auto eos )
+  {
+    using CubicModel = CubicEOSPhaseModel< decltype(eos) >;
+    calculateEquationOfStateEnthalpy< CubicModel >( numComps,
+                                                    componentProperties,
+                                                    pressure,
+                                                    temperature,
+                                                    pureComposition.toSliceConst(),
+                                                    hEos,
+                                                    dhEos.toSlice(),
+                                                    m_phaseType );
+  } );
+
+  real64 input[2]{};
+  input[m_pressureIndex] = pressure;
+  input[m_temperatureIndex] = temperature;
+  real64 dTable[2]{};
+  real64 const hTable = m_waterEnthalpyTable.compute( input, dTable );
+
+  real64 const delta = hTable - hPure - hEos;
+  real64 const xw = phaseComposition[iw];
+  enthalpy += xw * delta;
+  dEnthalpy[Deriv::dP] += xw * (dTable[m_pressureIndex] - dhEos[Deriv::dP]);
+  dEnthalpy[Deriv::dT] += xw * (dTable[m_temperatureIndex] - cpPure - dhEos[Deriv::dT]);
+  dEnthalpy[Deriv::dC+iw] += delta;
 }
 
 } // end namespace compositional

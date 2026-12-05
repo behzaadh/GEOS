@@ -43,6 +43,18 @@ where :math:`Z` is the compressibility factor of the mixture and :math:`A` and :
 
 This model is recommended whenever non-isothermal compositional physics are required.
 
+Tabulated water enthalpy in the aqueous phase
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The equation of state overestimates the liquid water heat capacity (about 8-9%) and the latent heat of vaporisation (about 3-4%). When ``waterEnthalpyTable`` is given, the enthalpy of the water component (the component named ``H2O``) in the aqueous phase is replaced by a tabulated molar enthalpy :math:`H_w^{tab}(P,T)`, for example from IAPWS-IF97:
+
+.. math::
+    H = H_{mix}(x) + x_w \left( H_w^{tab}(P,T) - H_w^{pure}(P,T) \right)
+
+where :math:`H_{mix}` is the ideal plus departure enthalpy above and :math:`H_w^{pure}` is the same quantity for pure water. The enthalpy of the other components and the other phases is unchanged, and pure water recovers the table exactly.
+
+The table must be given on the same basis as the ideal-gas enthalpy, so that the vapour-liquid enthalpy difference of water is the latent heat. With zero reference enthalpies this means zero enthalpy for ideal-gas steam at ``enthalpyReferenceTemperature``. The script ``scripts/generateWaterPropertyTables.py`` generates such a table from IAPWS-IF97.
+
 Mass formulation conversion
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -103,3 +115,4 @@ Parameters
   * :math:`a_{i,2}`: [J/(mol K^3)]
   * :math:`a_{i,3}`: [J/(mol K^4)]
   * :math:`a_{i,4}`: [J/(mol K^5)]
+* ``waterEnthalpyTable``: (Optional) Name of a two-dimensional table function of pressure [Pa] and temperature [K] giving the molar enthalpy [J/mol] of liquid water. Requires a water component and an aqueous phase.

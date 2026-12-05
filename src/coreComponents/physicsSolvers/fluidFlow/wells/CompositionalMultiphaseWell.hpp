@@ -450,6 +450,11 @@ private:
   /// flag indicating whether local (cell-wise) chopping of negative compositions is allowed
   integer m_allowCompDensChopping;
 
+  /// Time (beginning of the current time step) used to evaluate time-dependent well data (e.g. the injection temperature table)
+  /// when the state is recomputed without an explicit time (updateWellState, resetStateToBeginningOfStep).
+  /// A negative value means that no time step has been set up yet.
+  real64 m_currentStateTime = -1.0;
+
 
 
 };

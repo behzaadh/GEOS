@@ -19,10 +19,13 @@
 
 #include "HeatCapacityCoefficients.hpp"
 #include "ComponentProperties.hpp"
+#include "ComponentType.hpp"
 #include "EquationOfState.hpp"
 #include "constitutive/fluid/multifluid/MultiFluidBase.hpp"
 #include "constitutive/fluid/multifluid/MultiFluidConstants.hpp"
 #include "dataRepository/InputFlags.hpp"
+#include "functions/FunctionManager.hpp"
+#include "functions/TableFunction.hpp"
 #include "common/PhysicsConstants.hpp"
 
 namespace geos
@@ -63,6 +66,13 @@ void HeatCapacityCoefficients::registerParametersImpl( MultiFluidBase * fluid )
   fluid->registerWrapper( viewKeyStruct::componentHeatCapacityCoefficientsString(), &m_coefficients ).
     setInputFlag( dataRepository::InputFlags::REQUIRED ).
     setDescription( "The polynomial coefficients for the specific heat capacity of each component." );
+
+  fluid->registerWrapper( viewKeyStruct::waterEnthalpyTableString(), &m_waterEnthalpyTableName ).
+    setInputFlag( dataRepository::InputFlags::OPTIONAL ).
+    setDescription( "Name of a 2D table function of pressure [Pa] and temperature [K] giving the molar enthalpy [J/mol] "
+                    "of liquid water, on the same basis as the ideal-gas enthalpy (zero for ideal-gas steam at "
+                    "the reference temperature unless reference enthalpies are given). When set, it replaces the "
+                    "equation-of-state enthalpy of the water component in the aqueous phase." );
 }
 
 void HeatCapacityCoefficients::postInputInitializationImpl( MultiFluidBase const * fluid,
@@ -175,6 +185,35 @@ void HeatCapacityCoefficients::postInputInitializationImpl( MultiFluidBase const
                                   viewKeyStruct::enthalpyReferenceTemperatureString(),
                                   m_referenceTemperature ),
                         InputError );
+
+  if( !m_waterEnthalpyTableName.empty() )
+  {
+    arrayView1d< integer const > const componentTypes = componentProperties.getComponentType();
+    bool hasWater = false;
+    for( integer ic = 0; ic < numComps; ++ic )
+    {
+      hasWater = hasWater || isComponentType( componentTypes[ic], ComponentType::Water );
+    }
+    GEOS_THROW_IF( !hasWater,
+                   GEOS_FMT( "{}: '{}' requires a water component named H2O.",
+                             fluid->getFullName(), viewKeyStruct::waterEnthalpyTableString() ),
+                   InputError );
+    GEOS_THROW_IF( ipA < 0,
+                   GEOS_FMT( "{}: '{}' requires an aqueous phase.",
+                             fluid->getFullName(), viewKeyStruct::waterEnthalpyTableString() ),
+                   InputError );
+
+    TableFunction * const table = FunctionManager::getInstance().getGroupPointer< TableFunction >( m_waterEnthalpyTableName );
+    GEOS_THROW_IF( table == nullptr,
+                   GEOS_FMT( "{}: '{}' table function {} not found.",
+                             fluid->getFullName(), viewKeyStruct::waterEnthalpyTableString(), m_waterEnthalpyTableName ),
+                   InputError );
+    table->initializeFunction();
+    GEOS_THROW_IF_NE_MSG( table->numDimensions(), 2,
+                          GEOS_FMT( "{}: '{}' table function {} must have two dimensions (pressure and temperature).",
+                                    fluid->getFullName(), viewKeyStruct::waterEnthalpyTableString(), m_waterEnthalpyTableName ),
+                          InputError );
+  }
 
   // Determine temperature range
   constexpr real64 zeroC = constants::zeroDegreesCelsiusInKelvin;

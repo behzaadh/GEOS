@@ -41,6 +41,17 @@ Parameters
 ~~~~~~~~~~~~~~~~
 
 * ``componentVolumeShift``: Component-specific volume shift parameters. Unit: [dimensionless].
+* ``waterDensityTable``: (Optional) Name of a two-dimensional table function of pressure [Pa] and temperature [K] giving the mass density [kg/m^3] of liquid water. See below.
+
+Tabulated water density in the aqueous phase
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The volume-shifted equation of state overestimates the density of liquid water by about 6-12%. When ``waterDensityTable`` is given, the molar volume of the water component (the component named ``H2O``) in the aqueous phase is replaced by the tabulated value :math:`v_w^{tab} = MW_w / \rho_w^{tab}(P,T)`:
+
+.. math::
+    v = v_{mix}(x) + x_w \left( v_w^{tab}(P,T) - v_w^{pure}(P,T) \right)
+
+where :math:`v_{mix}` is the volume-shifted molar volume above and :math:`v_w^{pure}` is the same quantity for pure water. The other components and the other phases are unchanged, and pure water recovers the table exactly. The phase internal energy :math:`U = H - P/\rho_{molar}` is computed from this density, so it stays consistent with the enthalpy (see ``waterEnthalpyTable``). The script ``scripts/generateWaterPropertyTables.py`` generates the table from IAPWS-IF97.
 
 Phillips brine density model
 ----------------------------

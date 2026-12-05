@@ -34,7 +34,7 @@ namespace compositional
 
 template< integer USD1, integer USD2 >
 GEOS_HOST_DEVICE
-void LohrenzBrayClarkViscosityUpdate::compute( ComponentProperties::KernelWrapper const & componentProperties,
+void LohrenzBrayClarkViscosityUpdate::computeBaseViscosity( ComponentProperties::KernelWrapper const & componentProperties,
                                                real64 const & pressure,
                                                real64 const & temperature,
                                                arraySlice1d< real64 const, USD1 > const & phaseComposition,
@@ -121,6 +121,93 @@ void LohrenzBrayClarkViscosityUpdate::compute( ComponentProperties::KernelWrappe
   {
     dViscosity[kc] *= CP_TO_PAS;
   }
+}
+
+template< integer USD1, integer USD2 >
+GEOS_HOST_DEVICE
+void LohrenzBrayClarkViscosityUpdate::compute( ComponentProperties::KernelWrapper const & componentProperties,
+                                               real64 const & pressure,
+                                               real64 const & temperature,
+                                               arraySlice1d< real64 const, USD1 > const & phaseComposition,
+                                               real64 const & density,
+                                               arraySlice1d< real64 const, USD2 > const & dDensity,
+                                               real64 & viscosity,
+                                               arraySlice1d< real64, USD2 > const & dViscosity,
+                                               bool useMass ) const
+{
+  computeBaseViscosity( componentProperties, pressure, temperature, phaseComposition, density, dDensity, viscosity, dViscosity, useMass );
+  if( 0 <= m_waterIndex )
+  {
+    addWaterTableCorrection( componentProperties, pressure, temperature, phaseComposition, viscosity, dViscosity, useMass );
+  }
+}
+
+template< integer USD1, integer USD2 >
+GEOS_HOST_DEVICE
+void LohrenzBrayClarkViscosityUpdate::addWaterTableCorrection( ComponentProperties::KernelWrapper const & componentProperties,
+                                                               real64 const & pressure,
+                                                               real64 const & temperature,
+                                                               arraySlice1d< real64 const, USD1 > const & phaseComposition,
+                                                               real64 & viscosity,
+                                                               arraySlice1d< real64, USD2 > const & dViscosity,
+                                                               bool useMass ) const
+{
+  using Deriv = constitutive::multifluid::DerivativeOffset;
+  constexpr real64 epsilon = MultiFluidConstants::epsilon;
+
+  integer const numComponents = componentProperties.m_componentMolarWeight.size();
+  integer const numDofs = numComponents + 2;
+  integer const iw = m_waterIndex;
+
+  real64 dTableDensity_dP = 0.0;
+  real64 dTableDensity_dT = 0.0;
+  real64 const tableDensity = m_waterDensityTable.compute( pressure, temperature, dTableDensity_dP, dTableDensity_dT );
+  real64 dTableViscosity_dP = 0.0;
+  real64 dTableViscosity_dT = 0.0;
+  real64 const tableViscosity = m_waterViscosityTable.compute( pressure, temperature, dTableViscosity_dP, dTableViscosity_dT );
+  if( tableDensity < epsilon || tableViscosity < epsilon || viscosity < epsilon )
+  {
+    return;
+  }
+
+  // Pure-water LBC viscosity at the tabulated water density
+  stackArray1d< real64, maxNumComps > pureComposition( numComponents );
+  LvArray::forValuesInSlice( pureComposition.toSlice(), []( real64 & v ){ v = 0.0; } );
+  pureComposition[iw] = 1.0;
+  stackArray1d< real64, maxNumComps + 2 > dPureDensity( numDofs );
+  LvArray::forValuesInSlice( dPureDensity.toSlice(), []( real64 & v ){ v = 0.0; } );
+  dPureDensity[Deriv::dP] = dTableDensity_dP;
+  dPureDensity[Deriv::dT] = dTableDensity_dT;
+
+  real64 pureViscosity = 0.0;
+  stackArray1d< real64, maxNumComps + 2 > dPureViscosity( numDofs );
+  computeBaseViscosity( componentProperties,
+                        pressure,
+                        temperature,
+                        pureComposition.toSliceConst(),
+                        tableDensity,
+                        dPureDensity.toSliceConst(),
+                        pureViscosity,
+                        dPureViscosity.toSlice(),
+                        useMass );
+  if( pureViscosity < epsilon )
+  {
+    return;
+  }
+
+  real64 const waterFraction = phaseComposition[iw];
+  real64 const logRatio = log( tableViscosity / pureViscosity );
+  real64 const factor = exp( waterFraction * logRatio );
+
+  // d(mu * factor) = factor * (dmu + mu * d(x_w * logRatio))
+  for( integer dof = 0; dof < numDofs; ++dof )
+  {
+    dViscosity[dof] *= factor;
+  }
+  dViscosity[Deriv::dP] += viscosity * factor * waterFraction * (dTableViscosity_dP / tableViscosity - dPureViscosity[Deriv::dP] / pureViscosity);
+  dViscosity[Deriv::dT] += viscosity * factor * waterFraction * (dTableViscosity_dT / tableViscosity - dPureViscosity[Deriv::dT] / pureViscosity);
+  dViscosity[Deriv::dC+iw] += viscosity * factor * logRatio;
+  viscosity *= factor;
 }
 
 template< integer USD1, integer USD2 >

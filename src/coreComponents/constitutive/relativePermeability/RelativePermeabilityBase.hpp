@@ -82,6 +82,30 @@ public:
   GEOS_HOST_DEVICE
   integer numPhases() const { return LvArray::integerConversion< integer >( m_phaseTypes.size() ); }
 
+  /**
+   * @brief Copy all relative permeability values and derivatives from quadrature point @p qSrc to @p qDst in cell @p k.
+   * @param[in] k index of the cell
+   * @param[in] qSrc source quadrature point index
+   * @param[in] qDst destination quadrature point index
+   */
+  GEOS_HOST_DEVICE
+  GEOS_FORCE_INLINE
+  void copyQuadraturePoint( localIndex const k,
+                            localIndex const qSrc,
+                            localIndex const qDst ) const
+  {
+    integer const np = numPhases();
+    for( integer ip = 0; ip < np; ++ip )
+    {
+      m_phaseRelPerm( k, qDst, ip ) = m_phaseRelPerm( k, qSrc, ip );
+      m_phaseTrappedVolFrac( k, qDst, ip ) = m_phaseTrappedVolFrac( k, qSrc, ip );
+      for( integer jp = 0; jp < np; ++jp )
+      {
+        m_dPhaseRelPerm_dPhaseVolFrac( k, qDst, ip, jp ) = m_dPhaseRelPerm_dPhaseVolFrac( k, qSrc, ip, jp );
+      }
+    }
+  }
+
 
 protected:
 

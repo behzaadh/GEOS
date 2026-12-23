@@ -296,6 +296,72 @@ public:
     { return m_phaseInternalEnergy.value; }
 
     /**
+     * @brief Copy all fluid properties and derivatives from quadrature point @p qSrc to @p qDst in cell @p k.
+     * @param[in] k index of the cell
+     * @param[in] qSrc source quadrature point index
+     * @param[in] qDst destination quadrature point index
+     */
+    GEOS_HOST_DEVICE
+    GEOS_FORCE_INLINE
+    void copyQuadraturePoint( localIndex const k,
+                              localIndex const qSrc,
+                              localIndex const qDst ) const
+    {
+      integer const numPhase = numPhases();
+      integer const numComp = numComponents();
+      integer const numDof = numComp + 2;
+      bool const hasEnthalpy = ( m_phaseEnthalpy.value.size( 0 ) > 0 );
+      bool const hasInternalEnergy = ( m_phaseInternalEnergy.value.size( 0 ) > 0 );
+
+      m_totalDensity.value( k, qDst ) = m_totalDensity.value( k, qSrc );
+      for( integer idof = 0; idof < numDof; ++idof )
+      {
+        m_totalDensity.derivs( k, qDst, idof ) = m_totalDensity.derivs( k, qSrc, idof );
+      }
+
+      for( integer ip = 0; ip < numPhase; ++ip )
+      {
+        m_phaseFraction.value( k, qDst, ip ) = m_phaseFraction.value( k, qSrc, ip );
+        m_phaseDensity.value( k, qDst, ip ) = m_phaseDensity.value( k, qSrc, ip );
+        m_phaseMassDensity.value( k, qDst, ip ) = m_phaseMassDensity.value( k, qSrc, ip );
+        m_phaseViscosity.value( k, qDst, ip ) = m_phaseViscosity.value( k, qSrc, ip );
+        if( hasEnthalpy )
+        {
+          m_phaseEnthalpy.value( k, qDst, ip ) = m_phaseEnthalpy.value( k, qSrc, ip );
+        }
+        if( hasInternalEnergy )
+        {
+          m_phaseInternalEnergy.value( k, qDst, ip ) = m_phaseInternalEnergy.value( k, qSrc, ip );
+        }
+
+        for( integer idof = 0; idof < numDof; ++idof )
+        {
+          m_phaseFraction.derivs( k, qDst, ip, idof ) = m_phaseFraction.derivs( k, qSrc, ip, idof );
+          m_phaseDensity.derivs( k, qDst, ip, idof ) = m_phaseDensity.derivs( k, qSrc, ip, idof );
+          m_phaseMassDensity.derivs( k, qDst, ip, idof ) = m_phaseMassDensity.derivs( k, qSrc, ip, idof );
+          m_phaseViscosity.derivs( k, qDst, ip, idof ) = m_phaseViscosity.derivs( k, qSrc, ip, idof );
+          if( hasEnthalpy )
+          {
+            m_phaseEnthalpy.derivs( k, qDst, ip, idof ) = m_phaseEnthalpy.derivs( k, qSrc, ip, idof );
+          }
+          if( hasInternalEnergy )
+          {
+            m_phaseInternalEnergy.derivs( k, qDst, ip, idof ) = m_phaseInternalEnergy.derivs( k, qSrc, ip, idof );
+          }
+        }
+
+        for( integer ic = 0; ic < numComp; ++ic )
+        {
+          m_phaseCompFraction.value( k, qDst, ip, ic ) = m_phaseCompFraction.value( k, qSrc, ip, ic );
+          for( integer idof = 0; idof < numDof; ++idof )
+          {
+            m_phaseCompFraction.derivs( k, qDst, ip, ic, idof ) = m_phaseCompFraction.derivs( k, qSrc, ip, ic, idof );
+          }
+        }
+      }
+    }
+
+    /**
      * @brief Compute function to update properties in a cell without returning derivatives.
      * @details This delegates the call to the fluid wrapper using the value and derivative function.
      *          This is used for initialisation and boundary conditions.
@@ -1047,25 +1113,24 @@ MultiFluidBase::KernelWrapper::
   {
 
     bool const phaseExists = (phaseFrac.value[ip] > 0);
-    if( phaseExists )
-    {
-      real64 const densInv = 1.0 / phaseMassDens.value[ip];
-      real64 const densInvSquared = densInv * densInv;
-      phaseInternalEnergy.value[ip] = phaseEnthalpy.value[ip] - pressure * densInv;
-      for( integer idof = 0; idof < numDOF; ++idof )
-      {
-        phaseInternalEnergy.derivs[ip][idof] = phaseEnthalpy.derivs[ip][idof] + pressure * phaseMassDens.derivs[ip][idof] * densInvSquared;
-      }
-      phaseInternalEnergy.derivs[ip][multifluid::DerivativeOffset::dP] -= densInv;
-    }
-    else
+    if( !phaseExists )
     {
       phaseInternalEnergy.value[ip] = 0.0;
       for( integer idof = 0; idof < numDOF; ++idof )
       {
         phaseInternalEnergy.derivs[ip][idof] = 0.0;
       }
+      continue;
     }
+
+    real64 const densInv = 1.0 / phaseMassDens.value[ip];
+    real64 const densInvSquared = densInv * densInv;
+    phaseInternalEnergy.value[ip] = phaseEnthalpy.value[ip] - pressure * densInv;
+    for( integer idof = 0; idof < numDOF; ++idof )
+    {
+      phaseInternalEnergy.derivs[ip][idof] = phaseEnthalpy.derivs[ip][idof] + pressure * phaseMassDens.derivs[ip][idof] * densInvSquared;
+    }
+    phaseInternalEnergy.derivs[ip][multifluid::DerivativeOffset::dP] -= densInv;
   }
 }
 

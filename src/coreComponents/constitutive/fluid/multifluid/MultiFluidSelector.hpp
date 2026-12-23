@@ -51,7 +51,9 @@ void constitutiveUpdatePassThru( constitutive::MultiFluidBase const & fluid,
                                CompositionalTwoPhaseConstantViscosity,
                                CompositionalThermalTwoPhaseLohrenzBrayClarkViscosity,
                                CompositionalThermalTwoPhasePhillipsBrine,
-                               CompositionalThermalKValuePhillipsBrine
+                               CompositionalTwoPhaseKValueThermalFluidLohrenzBrayClark,
+                               CompositionalTwoPhaseKValueThermalFluidPhillipsBrine,
+                               CompositionalThreePhaseKValueThermalFluidLohrenzBrayClark
                                >::execute( fluid, std::forward< LAMBDA >( lambda ) );
 }
 
@@ -74,7 +76,9 @@ void constitutiveUpdatePassThru( constitutive::MultiFluidBase & fluid,
                                CompositionalTwoPhaseConstantViscosity,
                                CompositionalThermalTwoPhaseLohrenzBrayClarkViscosity,
                                CompositionalThermalTwoPhasePhillipsBrine,
-                               CompositionalThermalKValuePhillipsBrine
+                               CompositionalTwoPhaseKValueThermalFluidLohrenzBrayClark,
+                               CompositionalTwoPhaseKValueThermalFluidPhillipsBrine,
+                               CompositionalThreePhaseKValueThermalFluidLohrenzBrayClark
                                >::execute( fluid, std::forward< LAMBDA >( lambda ) );
 }
 

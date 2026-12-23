@@ -98,6 +98,11 @@ public:
                                    CRSMatrix< real64, globalIndex > & localMatrix,
                                    SparsityPattern< globalIndex > & pattern ) override final;
 
+  /**
+   * @copydoc PoromechanicsSolver::updatesMatrixPermeabilityFromPorosity()
+   */
+  virtual bool updatesMatrixPermeabilityFromPorosity() const override { return false; }
+
   virtual void assembleSystem( real64 const time,
                                real64 const dt,
                                DomainPartition & domain,

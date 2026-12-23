@@ -205,10 +205,22 @@ void WellManager::implicitStepSetup( real64 const & time_n,
   } );
 }
 real64
+WellManager::setNextDtWithoutSchedule( real64 const & currentTime, const real64 & currentDt, geos::DomainPartition & domain )
+{
+  return PhysicsSolverBase::setNextDt( currentTime, currentDt, domain );
+}
+
+real64
 WellManager::setNextDt( real64 const & currentTime, const real64 & currentDt, geos::DomainPartition & domain )
 {
+  real64 const nextDt = setNextDtWithoutSchedule( currentTime, currentDt, domain );
+  return limitDtBySchedule( currentTime, nextDt, domain );
+}
 
-  real64 nextDt = PhysicsSolverBase::setNextDt( currentTime, currentDt, domain );
+real64
+WellManager::limitDtBySchedule( real64 const & currentTime, real64 const & dt, geos::DomainPartition & domain )
+{
+  real64 nextDt = dt;
 
   if( m_timeStepFromTables )
   {
@@ -552,6 +564,7 @@ WellManager::calculateResidualNorm( real64 const & time_n,
     numNorm = 2;       // mass balance and energy balance
   }
   localResidualNorm.resize( numNorm );
+  localResidualNorm.zero();
 
   localResidualNormalizer.resize( numNorm );
 
@@ -589,13 +602,12 @@ WellManager::calculateResidualNorm( real64 const & time_n,
           }
         }
       }
-      else
+      else if( !isThermal() )
       {
         for( integer i=0; i<numNorm; i++ )
         {
           localResidualNorm[i] = 0.0;
         }
-
       }
     } );
   } );

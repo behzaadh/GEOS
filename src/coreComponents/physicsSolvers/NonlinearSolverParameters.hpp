@@ -80,6 +80,7 @@ public:
     m_timeStepDecreaseFactor = params.m_timeStepDecreaseFactor;
     m_timeStepIncreaseFactor = params.m_timeStepIncreaseFactor;
     m_minTimeStepIncreaseInterval = params.m_minTimeStepIncreaseInterval;
+    m_resumeTimeStepAfterTruncation = params.m_resumeTimeStepAfterTruncation;
     m_maxSubSteps = params.m_maxSubSteps;
     m_maxTimeStepCuts = params.m_maxTimeStepCuts;
     m_timeStepCutFactor = params.m_timeStepCutFactor;
@@ -127,6 +128,7 @@ public:
     static constexpr char const * timeStepDecreaseFactorString()  { return "timeStepDecreaseFactor"; }
     static constexpr char const * timeStepIncreaseFactorString()  { return "timeStepIncreaseFactor"; }
     static constexpr char const * minTimeStepIncreaseIntervalString()  { return "minTimeStepIncreaseInterval"; }
+    static constexpr char const * resumeTimeStepAfterTruncationString()  { return "resumeTimeStepAfterTruncation"; }
 
     static constexpr char const * maxSubStepsString()             { return "maxSubSteps"; }
     static constexpr char const * maxTimeStepCutsString()         { return "maxTimeStepCuts"; }
@@ -244,6 +246,16 @@ public:
   }
 
   /**
+   * @brief Getter for the flag that resumes the requested time-step size after a step was shortened
+   *        only to land on a target time
+   * @return 0 if disabled, 1 to resume after event/sub-step truncation, 2 to also resume after solver schedule truncation
+   */
+  integer resumeTimeStepAfterTruncation() const
+  {
+    return m_resumeTimeStepAfterTruncation;
+  }
+
+  /**
    * @brief Getter for the norm type used to check convergence in the flow/well solvers
    * @return the norm type
    */
@@ -323,6 +335,9 @@ public:
 
   /// Minimum interval, since the last time-step cut, for increasing the time-step
   integer m_minTimeStepIncreaseInterval;
+
+  /// Flag to resume the pre-truncation time-step size after a step shortened to hit an event/target time
+  integer m_resumeTimeStepAfterTruncation;
 
   /// Maximum number of time sub-steps allowed for the solver
   integer m_maxSubSteps;

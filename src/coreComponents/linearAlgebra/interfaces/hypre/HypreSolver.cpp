@@ -256,14 +256,75 @@ void tagKrylovDofVector( HypreSolverWrapper & solver,
 
 } // namespace
 
+bool HypreSolver::canReusePreconditioner( HypreMatrix const & mat ) const
+{
+  if( m_params.precondReuseMaxCount <= 0 || m_precondReuseCount < 0 || !m_solver )
+  {
+    return false;
+  }
+  if( m_precondReuseCount >= m_params.precondReuseMaxCount )
+  {
+    return false;
+  }
+  // a failed (or not yet performed) solve with the current preconditioner calls for a fresh one
+  if( m_precondBaselineIterations < 0 || m_result.status != LinearSolverResult::Status::Success )
+  {
+    return false;
+  }
+  // rebuild once the preconditioner has degraded too much
+  real64 const baseline = LvArray::math::max( 1, m_precondBaselineIterations );
+  if( m_result.numIterations > m_params.precondReuseIterRatio * baseline )
+  {
+    return false;
+  }
+  // the local size/sparsity must be unchanged on every rank (collective reduction, same answer on all ranks)
+  bool const localUnchanged = ( mat.numLocalRows() == m_precondNumLocalRows ) &&
+                              ( mat.numLocalNonzeros() == m_precondNumLocalNonzeros );
+  return MpiWrapper::min( localUnchanged ? 1 : 0, mat.comm() ) == 1;
+}
+
+void HypreSolver::destroyKrylovSolver()
+{
+  if( m_solver )
+  {
+    GEOS_LAI_CHECK_ERROR( m_solver->destroy( m_solver->ptr ) );
+  }
+  m_solver.reset();
+}
+
 void HypreSolver::setup( HypreMatrix const & mat )
 {
   GEOS_MARK_FUNCTION;
 
-  clear();
-  Base::setup( mat );
+  // Note: the preconditioner only keeps a pointer to the (persistent) GEOS matrix object, and hypre's
+  // MGR/AMG solve routines are always handed the current matrix by the Krylov solver, so applying a
+  // preconditioner built from previous matrix values is safe: it is just a less accurate preconditioner.
+  bool const reusePrecond = canReusePreconditioner( mat );
+
+  if( reusePrecond )
+  {
+    destroyKrylovSolver();
+    Base::setup( mat );
+    ++m_precondReuseCount;
+  }
+  else
+  {
+    clear();
+    Base::setup( mat );
+  }
+
   Stopwatch timer( m_result.setupTime );
-  m_precond.setup( mat );
+  if( !reusePrecond )
+  {
+    m_precond.setup( mat );
+    m_precondReuseCount = 0;
+    m_precondBaselineIterations = -1;
+    if( m_params.precondReuseMaxCount > 0 )
+    {
+      m_precondNumLocalRows = mat.numLocalRows();
+      m_precondNumLocalNonzeros = mat.numLocalNonzeros();
+    }
+  }
 
   m_solver = std::make_unique< HypreSolverWrapper >();
   createHypreKrylovSolver( m_params, mat.comm(), *m_solver );
@@ -356,6 +417,18 @@ void HypreSolver::solve( HypreVector const & rhs,
   GEOS_LAI_CHECK_ERROR( m_solver->getNumIter( m_solver->ptr, &numIter ) );
   m_result.numIterations = numIter;
 
+  if( m_precondBaselineIterations < 0 )
+  {
+    m_precondBaselineIterations = numIter;
+  }
+
+  if( m_params.logLevel >= 1 && m_params.precondReuseMaxCount > 0 )
+  {
+    GEOS_LOG_RANK_0( GEOS_FMT( "        Linear Solver | preconditioner {} (reuse count {} / {})",
+                               m_precondReuseCount > 0 ? "reused" : "rebuilt",
+                               m_precondReuseCount, m_params.precondReuseMaxCount ) );
+  }
+
   if( m_params.logLevel >= 1 )
   {
     HYPRE_BigInt global_num_rows, global_num_nonzeros;
@@ -377,12 +450,12 @@ void HypreSolver::clear()
 {
   Base::clear();
   m_precond.clear();
+  destroyKrylovSolver();
 
-  if( m_solver )
-  {
-    GEOS_LAI_CHECK_ERROR( m_solver->destroy( m_solver->ptr ) );
-  }
-  m_solver.reset();
+  m_precondReuseCount = -1;
+  m_precondBaselineIterations = -1;
+  m_precondNumLocalRows = -1;
+  m_precondNumLocalNonzeros = -1;
 }
 
 } // end geos namespace

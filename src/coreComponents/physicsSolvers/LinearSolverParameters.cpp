@@ -609,6 +609,21 @@ LinearSolverParametersInput::LinearSolverParametersInput( string const & name,
     setInputFlag( InputFlags::OPTIONAL ).
     setDescription( "Optional authoritative hypredrive YAML file. When provided, hypredrive consumes this file as-is for solver/preconditioner options." );
 
+  registerWrapper( viewKeyStruct::precondReuseMaxCountString(), &m_parameters.precondReuseMaxCount ).
+    setApplyDefaultValue( m_parameters.precondReuseMaxCount ).
+    setInputFlag( InputFlags::OPTIONAL ).
+    setDescription( "Maximum number of consecutive linear solves that may reuse a preconditioner built for a previous "
+                    "matrix (hypre interface, iterative solvers only). 0 rebuilds the preconditioner for every solve. "
+                    "The preconditioner is rebuilt earlier if the matrix size changes, if a solve did not converge, or if "
+                    "the iteration count grows beyond " + string( viewKeyStruct::precondReuseIterRatioString() ) +
+                    " times the count of the first solve after the last rebuild." );
+
+  registerWrapper( viewKeyStruct::precondReuseIterRatioString(), &m_parameters.precondReuseIterRatio ).
+    setApplyDefaultValue( m_parameters.precondReuseIterRatio ).
+    setInputFlag( InputFlags::OPTIONAL ).
+    setDescription( "When reusing preconditioners, rebuild when the number of Krylov iterations of the last solve exceeds "
+                    "this ratio times the number of iterations of the first solve after the last rebuild." );
+
   registerWrapper( viewKeyStruct::stopIfErrorString(), &m_parameters.stopIfError ).
     setApplyDefaultValue( m_parameters.stopIfError ).
     setInputFlag( InputFlags::OPTIONAL ).
@@ -848,6 +863,18 @@ void LinearSolverParametersInput::postInputInitialization()
                  "Value can be either 0 (false) or 1 (true)",
                  getWrapperDataContext( viewKeyStruct::directParallelString() ) );
 
+  GEOS_ERROR_IF_LT_MSG( m_parameters.precondReuseMaxCount, 0,
+                        "Invalid value.",
+                        getWrapperDataContext( viewKeyStruct::precondReuseMaxCountString() ) );
+  GEOS_ERROR_IF_LT_MSG( m_parameters.precondReuseIterRatio, 1.0,
+                        "Invalid value.",
+                        getWrapperDataContext( viewKeyStruct::precondReuseIterRatioString() ) );
+  GEOS_WARNING_IF( m_parameters.precondReuseMaxCount > 0 && !m_parameters.hypredriveInputFile.empty(),
+                   GEOS_FMT( "{}: preconditioner reuse is ignored when {} is set.",
+                             viewKeyStruct::precondReuseMaxCountString(),
+                             viewKeyStruct::hypredriveInputFileString() ),
+                   getWrapperDataContext( viewKeyStruct::precondReuseMaxCountString() ) );
+
   GEOS_ERROR_IF_LT_MSG( m_parameters.krylov.maxIterations, 0,
                         "Invalid value.",
                         getWrapperDataContext( viewKeyStruct::krylovMaxIterString() ) );
@@ -941,6 +968,11 @@ void LinearSolverParametersInput::print() const
     else
     {
       tableData.addRow( "Relative convergence tolerance", m_parameters.krylov.relTolerance );
+    }
+    tableData.addRow( "Preconditioner reuse max count", m_parameters.precondReuseMaxCount );
+    if( m_parameters.precondReuseMaxCount > 0 )
+    {
+      tableData.addRow( "Preconditioner reuse iteration ratio", m_parameters.precondReuseIterRatio );
     }
   }
   if( m_parameters.preconditionerType == LinearSolverParameters::PreconditionerType::amg )

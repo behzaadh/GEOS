@@ -1,0 +1,167 @@
+/*
+ * ------------------------------------------------------------------------------------------------------------
+ * SPDX-License-Identifier: LGPL-2.1-only
+ *
+ * Copyright (c) 2016-2024 Lawrence Livermore National Security LLC
+ * Copyright (c) 2018-2024 TotalEnergies
+ * Copyright (c) 2018-2024 The Board of Trustees of the Leland Stanford Junior University
+ * Copyright (c) 2023-2024 Chevron
+ * Copyright (c) 2019-     GEOS/GEOSX Contributors
+ * All rights reserved
+ *
+ * See top level LICENSE, COPYRIGHT, CONTRIBUTORS, NOTICE, and ACKNOWLEDGEMENTS files for details.
+ * ------------------------------------------------------------------------------------------------------------
+ */
+
+/**
+ * @file ThermalMultiphasePoromechanicsReservoirFVM.hpp
+ */
+
+#ifndef GEOS_LINEARALGEBRA_INTERFACES_HYPREMGRTHERMALMULTIPHASEPOROMECHANICSRESERVOIRFVM_HPP_
+#define GEOS_LINEARALGEBRA_INTERFACES_HYPREMGRTHERMALMULTIPHASEPOROMECHANICSRESERVOIRFVM_HPP_
+
+#include "linearAlgebra/interfaces/hypre/HypreMGR.hpp"
+
+namespace geos
+{
+
+namespace hypre
+{
+
+namespace mgr
+{
+
+/**
+ * @brief ThermalMultiphasePoromechanicsReservoirFVM strategy.
+ *
+ * Labels description stored in point_marker_array
+ *   dofLabel: 0             = displacement, x-component
+ *   dofLabel: 1             = displacement, y-component
+ *   dofLabel: 2             = displacement, z-component
+ *   dofLabel: 3             = reservoir pressure
+ *   dofLabel: 4..3+NC-1     = reservoir component densities (3+NC-1 = volume constraint)
+ *   dofLabel: 3+NC          = reservoir temperature
+ *   dofLabel: 3+NC+1..end   = well DOFs (isothermal or thermal well layout)
+ *
+ * Level 1 eliminates the entire well block, so both isothermal wells (no well
+ * temperature DOF) and thermal wells are supported. Reservoir pressure and
+ * temperature remain the coarse unknowns (CPTR).
+ *
+ * 4-level MGR reduction strategy
+ *   - 1st level: eliminate displacement degrees of freedom (0, 1, 2)
+ *   - 2nd level: eliminate the well block
+ *   - 3rd level: eliminate reservoir last density associated with the volume constraint
+ *   - 4th level: eliminate the remaining reservoir densities
+ *   - The coarse grid (pressure and temperature) is solved with BoomerAMG (numFunctions == 2).
+ *
+ */
+class ThermalMultiphasePoromechanicsReservoirFVM : public MGRStrategyBase< 4 >
+{
+public:
+  /**
+   * @brief Constructor.
+   * @param numComponentsPerField array with number of components for each field
+   */
+  explicit ThermalMultiphasePoromechanicsReservoirFVM( arrayView1d< int const > const & numComponentsPerField )
+    : MGRStrategyBase( LvArray::integerConversion< HYPRE_Int >( numComponentsPerField[0] + numComponentsPerField[1] + numComponentsPerField[2] ) )
+  {
+    // Level 0: eliminate displacement degrees of freedom (0, 1, 2)
+    m_labels[0].resize( m_numBlocks - 3 );
+    std::iota( m_labels[0].begin(), m_labels[0].end(), 3 );
+
+    HYPRE_Int const numResLabels = LvArray::integerConversion< HYPRE_Int >( numComponentsPerField[1] );
+
+    // Level 1: eliminate the well block (isothermal or thermal well DOF layout)
+    m_labels[1].resize( numResLabels );
+    std::iota( m_labels[1].begin(), m_labels[1].end(), 3 );
+
+    // Level 2: eliminate reservoir last density (volume constraint equation), keeping temperature
+    m_labels[2].resize( numResLabels - 2 );
+    std::iota( m_labels[2].begin(), m_labels[2].end(), 3 );
+    m_labels[2].push_back( 3 + numResLabels - 1 ); // keep reservoir temperature
+
+    // Level 3: eliminate the remaining reservoir densities, keeping pressure and temperature
+    m_labels[3].push_back( 3 );                    // keep reservoir pressure
+    m_labels[3].push_back( 3 + numResLabels - 1 ); // keep reservoir temperature
+
+    setupLabels();
+
+    // Level 0: eliminate displacements
+    m_levelFRelaxType[0]          = MGRFRelaxationType::amgVCycle;
+    m_levelFRelaxIters[0]         = 1;
+    m_levelInterpType[0]          = MGRInterpolationType::jacobi;
+    m_levelRestrictType[0]        = MGRRestrictionType::injection;
+    m_levelCoarseGridMethod[0]    = MGRCoarseGridMethod::nonGalerkin;
+    m_levelGlobalSmootherType[0]  = MGRGlobalSmootherType::none;
+
+    // Level 1: eliminate well block (same recipe as MultiphasePoromechanicsReservoirFVM /
+    // ThermalCompositionalMultiphaseReservoirFVM). areWellsShut switches to Jacobi below.
+    m_levelFRelaxType[1]          = MGRFRelaxationType::gsElimWInverse;
+    m_levelFRelaxIters[1]         = 1;
+    m_levelInterpType[1]          = MGRInterpolationType::blockJacobi;
+    m_levelRestrictType[1]        = MGRRestrictionType::injection;
+    m_levelCoarseGridMethod[1]    = MGRCoarseGridMethod::galerkin;
+    m_levelGlobalSmootherType[1]  = MGRGlobalSmootherType::none;
+
+    // Level 2: eliminate volume constraint density
+    m_levelFRelaxType[2]          = MGRFRelaxationType::jacobi;
+    m_levelFRelaxIters[2]         = 1;
+    m_levelInterpType[2]          = MGRInterpolationType::jacobi;
+    m_levelRestrictType[2]        = MGRRestrictionType::injection;
+    m_levelCoarseGridMethod[2]    = MGRCoarseGridMethod::galerkin;
+    m_levelGlobalSmootherType[2]  = MGRGlobalSmootherType::none;
+
+    // Level 3: eliminate remaining densities (keep pressure + temperature).
+    // Use injection restriction rather than partialColLumped/blockColLumped, which
+    // segfault in hypre 3.2.0 after the well-elimination level (see
+    // ThermalCompositionalMultiphaseReservoirFVM.hpp).
+    m_levelFRelaxType[3]          = MGRFRelaxationType::none;
+    m_levelInterpType[3]          = MGRInterpolationType::injection;
+    m_levelRestrictType[3]        = MGRRestrictionType::injection;
+    m_levelCoarseGridMethod[3]    = MGRCoarseGridMethod::galerkin;
+    m_levelGlobalSmootherType[3]  = MGRGlobalSmootherType::ilu0;
+    m_levelGlobalSmootherIters[3] = 1;
+  }
+
+  /**
+   * @brief Apply MGR parameters that affect the reduction hierarchy.
+   * @param mgrParams MGR configuration parameters
+   */
+  void configure( LinearSolverParameters::MGR const & mgrParams )
+  {
+    // If the wells are shut, Gaussian elimination as F-relaxation for the well block is
+    // unnecessary (and can be singular); in that case, use Jacobi.
+    if( mgrParams.areWellsShut )
+    {
+      m_levelFRelaxType[1] = MGRFRelaxationType::jacobi;
+    }
+  }
+
+  /**
+   * @brief Setup the MGR strategy.
+   * @param mgrParams MGR configuration parameters
+   * @param precond preconditioner wrapper
+   * @param mgrData auxiliary MGR data
+   */
+  void setup( LinearSolverParameters::MGR const & mgrParams,
+              HyprePrecWrapper & precond,
+              HypreMGRData & mgrData )
+  {
+    configure( mgrParams );
+    setReduction( precond, mgrData );
+
+    // Configure the BoomerAMG solver used as F-relaxation for the first level
+    setMechanicsFSolver( precond, mgrData, mgrParams.separateComponents );
+
+    // Configure the BoomerAMG solver used as mgr coarse solver for the pressure/temperature reduced system
+    setPressureTemperatureAMG( mgrData.coarseSolver );
+  }
+};
+
+} // namespace mgr
+
+} // namespace hypre
+
+} // namespace geos
+
+#endif /*GEOS_LINEARALGEBRA_INTERFACES_HYPREMGRTHERMALMULTIPHASEPOROMECHANICSRESERVOIRFVM_HPP_*/

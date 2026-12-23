@@ -233,7 +233,7 @@ computeFluidIncrement( localIndex const k,
   stack.dEnergyIncrement_dVolStrainIncrement = 0.0;
   stack.dEnergyIncrement_dPressure = 0.0;
   stack.dEnergyIncrement_dTemperature = 0.0;
-  LvArray::tensorOps::fill< maxNumComponents >( stack.dEnergyIncrement_dComponents, 0.0 );
+  LvArray::tensorOps::fill< 1, maxNumComponents >( stack.dEnergyIncrement_dComponents, 0.0 );
   LvArray::tensorOps::fill< maxNumComponents >( stack.dCompMassIncrement_dTemperature, 0.0 );
 
   Base::computeFluidIncrement( k, q,
@@ -296,8 +296,8 @@ computeFluidIncrement( localIndex const k,
     applyChainRule( m_numComponents, dGlobalCompFrac_dGlobalCompDensity, dPhaseInternalEnergy[ip], dPhaseInternalEnergy_dC, Deriv::dC );
     for( integer jc = 0; jc < m_numComponents; ++jc )
     {
-      stack.dEnergyIncrement_dComponents[jc] += dPhaseAmount_dC[jc] * phaseInternalEnergy( ip )
-                                                + phaseAmount * dPhaseInternalEnergy_dC[jc];
+      stack.dEnergyIncrement_dComponents[0][jc] += dPhaseAmount_dC[jc] * phaseInternalEnergy( ip )
+                                                   + phaseAmount * dPhaseInternalEnergy_dC[jc];
     }
   } );
 

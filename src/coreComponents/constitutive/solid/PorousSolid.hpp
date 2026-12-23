@@ -25,6 +25,7 @@
 #include "constitutive/solid/porosity/BiotPorosity.hpp"
 #include "constitutive/solid/SolidBase.hpp"
 #include "constitutive/permeability/ConstantPermeability.hpp"
+#include "constitutive/permeability/PorosityMultiplierPermeability.hpp"
 
 namespace geos
 {
@@ -216,6 +217,43 @@ public:
   void getThermalExpansionCoefficient( localIndex const k, real64 & thermalExpansionCoefficient ) const
   {
     thermalExpansionCoefficient = m_solidUpdate.getThermalExpansionCoefficient( k );
+  }
+
+  /**
+   * @brief Update the matrix permeability of element k from the strain-dependent porosity.
+   *
+   * Only active for the PorosityMultiplierPermeability model: the porosity computed by the poromechanics kernel
+   * (and its pressure derivative) is averaged over the quadrature points and gives k = k0 * m(phi, phi0).
+   * For the other permeability models this function does nothing.
+   *
+   * @param [in] k the element number
+   */
+  GEOS_HOST_DEVICE
+  inline
+  void updateMatrixPermeabilityFromPorosity( localIndex const k ) const
+  {
+    if constexpr ( std::is_same_v< PERM_TYPE, PorosityMultiplierPermeability > )
+    {
+      localIndex const numQ = m_porosityUpdate.numGauss();
+      real64 porosity = 0.0;
+      real64 initialPorosity = 0.0;
+      real64 dPorosity_dPressure = 0.0;
+      for( localIndex q = 0; q < numQ; ++q )
+      {
+        porosity += m_porosityUpdate.getPorosity( k, q );
+        initialPorosity += m_porosityUpdate.getInitialPorosity( k, q );
+        dPorosity_dPressure += m_porosityUpdate.getDPorosity_dPressure( k, q );
+      }
+      real64 const invNumQ = 1.0 / numQ;
+      m_permUpdate.updateFromPorosity( k,
+                                       porosity * invNumQ,
+                                       initialPorosity * invNumQ,
+                                       dPorosity_dPressure * invNumQ );
+    }
+    else
+    {
+      GEOS_UNUSED_VAR( k );
+    }
   }
 
 private:

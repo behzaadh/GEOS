@@ -35,6 +35,7 @@
 #include "linearAlgebra/interfaces/hypre/mgrStrategies/ThermalCompositionalMultiphaseFVM.hpp"
 #include "linearAlgebra/interfaces/hypre/mgrStrategies/ThermalCompositionalMultiphaseReservoirFVM.hpp"
 #include "linearAlgebra/interfaces/hypre/mgrStrategies/ThermalMultiphasePoromechanics.hpp"
+#include "linearAlgebra/interfaces/hypre/mgrStrategies/ThermalMultiphasePoromechanicsReservoirFVM.hpp"
 #include "linearAlgebra/interfaces/hypre/mgrStrategies/ThermalSinglePhasePoromechanics.hpp"
 #include "linearAlgebra/interfaces/hypre/mgrStrategies/ThermalSinglePhasePoromechanicsReservoirFVM.hpp"
 #include "linearAlgebra/interfaces/hypre/mgrStrategies/ThermalSinglePhaseReservoirFVM.hpp"
@@ -440,6 +441,7 @@ bool strategyUsesCompositionalSemanticLabels( LinearSolverParameters::MGR::Strat
     case StrategyType::multiphasePoromechanics:
     case StrategyType::multiphasePoromechanicsReservoirFVM:
     case StrategyType::thermalMultiphasePoromechanics:
+    case StrategyType::thermalMultiphasePoromechanicsReservoirFVM:
       return true;
     case StrategyType::invalid:
     case StrategyType::singlePhaseReservoirFVM:
@@ -476,6 +478,7 @@ bool strategyUsesTemperatureLabel( LinearSolverParameters::MGR::StrategyType con
     case StrategyType::thermalCompositionalMultiphaseFVM:
     case StrategyType::thermalCompositionalMultiphaseReservoirFVM:
     case StrategyType::thermalMultiphasePoromechanics:
+    case StrategyType::thermalMultiphasePoromechanicsReservoirFVM:
       return true;
     default:
       return false;
@@ -492,6 +495,7 @@ bool strategyUsesCompositionalWellSemanticLabels( LinearSolverParameters::MGR::S
     case StrategyType::compositionalMultiphaseReservoirHybridFVM:
     case StrategyType::thermalCompositionalMultiphaseReservoirFVM:
     case StrategyType::multiphasePoromechanicsReservoirFVM:
+    case StrategyType::thermalMultiphasePoromechanicsReservoirFVM:
       return true;
     default:
       return false;
@@ -500,7 +504,33 @@ bool strategyUsesCompositionalWellSemanticLabels( LinearSolverParameters::MGR::S
 
 bool strategyUsesWellTemperatureLabel( LinearSolverParameters::MGR::StrategyType const strategy )
 {
-  return strategy == LinearSolverParameters::MGR::StrategyType::thermalCompositionalMultiphaseReservoirFVM;
+  return strategy == LinearSolverParameters::MGR::StrategyType::thermalCompositionalMultiphaseReservoirFVM ||
+         strategy == LinearSolverParameters::MGR::StrategyType::thermalMultiphasePoromechanicsReservoirFVM;
+}
+
+/**
+ * @brief Infer whether well DOFs include temperature for thermal reservoir+wells MGR.
+ * @details Thermal reservoir field has NC+2 labels (P, densities, T). Isothermal wells
+ *          have NC+2 labels (P, densities, rate); thermal wells have NC+3 (…, rate, Tw).
+ *          Therefore well temperature exists iff wellLabels == resLabels + 1.
+ */
+bool wellFieldHasTemperature( LinearSolverParameters::MGR::StrategyType const strategy,
+                              arrayView1d< int const > const & numComponentsPerField )
+{
+  if( !strategyUsesWellTemperatureLabel( strategy ) )
+  {
+    return false;
+  }
+  if( strategy == LinearSolverParameters::MGR::StrategyType::thermalMultiphasePoromechanicsReservoirFVM )
+  {
+    return numComponentsPerField.size() >= 3 &&
+           numComponentsPerField[2] == numComponentsPerField[1] + 1;
+  }
+  if( numComponentsPerField.size() < 2 )
+  {
+    return true;
+  }
+  return numComponentsPerField[1] == numComponentsPerField[0] + 1;
 }
 
 stdVector< string > buildCompositionalFieldLabelNames( LinearSolverParameters::MGR::StrategyType const strategy,
@@ -533,8 +563,8 @@ stdVector< string > buildCompositionalFieldLabelNames( LinearSolverParameters::M
   return labelNames;
 }
 
-stdVector< string > buildCompositionalWellFieldLabelNames( LinearSolverParameters::MGR::StrategyType const strategy,
-                                                           int const numComponents )
+stdVector< string > buildCompositionalWellFieldLabelNames( int const numComponents,
+                                                           bool const hasWellTemperature )
 {
   stdVector< string > labelNames;
   labelNames.reserve( std::max( numComponents, 0 ) );
@@ -544,10 +574,9 @@ stdVector< string > buildCompositionalWellFieldLabelNames( LinearSolverParameter
     return labelNames;
   }
 
-  bool const hasTemperature = strategyUsesWellTemperatureLabel( strategy );
   labelNames.emplace_back( "wellPressure" );
 
-  int const densityCount = hasTemperature
+  int const densityCount = hasWellTemperature
                            ? std::max( numComponents - 3, 0 )
                            : std::max( numComponents - 2, 0 );
   for( int densityIndex = 0; densityIndex < densityCount; ++densityIndex )
@@ -560,7 +589,7 @@ stdVector< string > buildCompositionalWellFieldLabelNames( LinearSolverParameter
     labelNames.emplace_back( "wellRate" );
   }
 
-  if( hasTemperature && numComponents > 2 )
+  if( hasWellTemperature && numComponents > 2 )
   {
     labelNames.emplace_back( "wellTemperature" );
   }
@@ -625,7 +654,8 @@ stdVector< string > buildSinglePhaseWellFieldLabelNames( int const numComponents
 
 stdVector< string > buildFieldComponentLabelNames( LinearSolverParameters::MGR::StrategyType const strategy,
                                                    std::string const & baseName,
-                                                   int const numComponents )
+                                                   int const numComponents,
+                                                   bool const hasWellTemperature )
 {
   stdVector< string > labelNames;
   labelNames.reserve( std::max( numComponents, 0 ) );
@@ -654,7 +684,7 @@ stdVector< string > buildFieldComponentLabelNames( LinearSolverParameters::MGR::
 
   if( normalizedBaseName == "compositionalwellvars" && strategyUsesCompositionalWellSemanticLabels( strategy ) )
   {
-    return buildCompositionalWellFieldLabelNames( strategy, numComponents );
+    return buildCompositionalWellFieldLabelNames( numComponents, hasWellTemperature );
   }
 
   for( int component = 0; component < numComponents; ++component )
@@ -674,6 +704,8 @@ stdVector< string > buildDofLabelNames( LinearSolverParameters::MGR::StrategyTyp
   stdVector< string > labels;
   labels.reserve( std::accumulate( numComponentsPerField.begin(), numComponentsPerField.end(), 0 ) );
 
+  bool const hasWellTemperature = wellFieldHasTemperature( strategy, numComponentsPerField );
+
   std::set< string > usedNames;
   for( localIndex fieldIndex = 0; fieldIndex < numComponentsPerField.size(); ++fieldIndex )
   {
@@ -687,7 +719,8 @@ stdVector< string > buildDofLabelNames( LinearSolverParameters::MGR::StrategyTyp
 
     for( std::string labelName : buildFieldComponentLabelNames( strategy,
                                                                 baseName,
-                                                                numComponentsPerField[fieldIndex] ) )
+                                                                numComponentsPerField[fieldIndex],
+                                                                hasWellTemperature ) )
     {
       if( labelName.empty() || std::isdigit( static_cast< unsigned char >( labelName.front() ) ) )
       {
@@ -1051,12 +1084,14 @@ MGRSpecialization getSpecialization( LinearSolverParameters::MGR::StrategyType c
     case StrategyType::multiphasePoromechanics:
     case StrategyType::multiphasePoromechanicsReservoirFVM:
     case StrategyType::thermalMultiphasePoromechanics:
+    case StrategyType::thermalMultiphasePoromechanicsReservoirFVM:
     case StrategyType::hydrofracture:
     {
       MGRSpecialization specialization;
       specialization.coarseFlavor = ( strategy == StrategyType::thermalSinglePhasePoromechanics ||
                                       strategy == StrategyType::thermalSinglePhasePoromechanicsReservoirFVM ||
-                                      strategy == StrategyType::thermalMultiphasePoromechanics )
+                                      strategy == StrategyType::thermalMultiphasePoromechanics ||
+                                      strategy == StrategyType::thermalMultiphasePoromechanicsReservoirFVM )
                                       ? AMGFlavor::pressureTemperature
                                       : AMGFlavor::pressure;
       specialization.fRelaxAMGLevels = { LevelAMGBlock{ 0, AMGFlavor::displacementFiltered } };
@@ -1577,6 +1612,7 @@ bool buildMGRPreconditionerYaml( LinearSolverParameters const & params,
     GEOS_HYPREDRIVE_MGR_CASE( multiphasePoromechanics, MultiphasePoromechanics );
     GEOS_HYPREDRIVE_MGR_CASE( multiphasePoromechanicsReservoirFVM, MultiphasePoromechanicsReservoirFVM );
     GEOS_HYPREDRIVE_MGR_CASE( thermalMultiphasePoromechanics, ThermalMultiphasePoromechanics );
+    GEOS_HYPREDRIVE_MGR_CASE( thermalMultiphasePoromechanicsReservoirFVM, ThermalMultiphasePoromechanicsReservoirFVM );
     GEOS_HYPREDRIVE_MGR_CASE( hydrofracture, Hydrofracture );
     GEOS_HYPREDRIVE_MGR_CASE( lagrangianContactMechanics, LagrangianContactMechanics );
     GEOS_HYPREDRIVE_MGR_CASE( augmentedLagrangianContactMechanics, AugmentedLagrangianContactMechanics );
@@ -1660,7 +1696,7 @@ bool shouldUse( LinearSolverParameters const & params )
     return true;
   }
 
-  if( params.krylov.useAdaptiveTol )
+  if( params.krylov.useAdaptiveTol || params.precondReuseMaxCount > 0 )
   {
     return false;
   }

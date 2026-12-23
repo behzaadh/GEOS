@@ -92,6 +92,11 @@ public:
                             ParallelVector & solution,
                             bool const setSparsity = true ) override final;
 
+  /**
+   * @copydoc PoromechanicsSolver::updatesMatrixPermeabilityFromPorosity()
+   */
+  virtual bool updatesMatrixPermeabilityFromPorosity() const override { return false; }
+
   virtual void assembleSystem( real64 const time,
                                real64 const dt,
                                DomainPartition & domain,

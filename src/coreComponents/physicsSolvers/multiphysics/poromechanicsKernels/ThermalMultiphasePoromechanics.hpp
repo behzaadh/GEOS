@@ -62,7 +62,7 @@ public:
   /// will be the actual number of nodes per element.
   static constexpr int numNodesPerElem = Base::maxNumTestSupportPointsPerElem;
   /// Maximum number of fluid components
-  static constexpr int maxNumComponents = 3;
+  static constexpr int maxNumComponents = 4;
   using Base::numDofPerTestSupportPoint;
   using Base::numDofPerTrialSupportPoint;
   using Base::m_dofNumber;
@@ -149,8 +149,8 @@ public:
     real64 dEnergyIncrement_dPressure{};
     /// Derivative of energy increment wrt temperature
     real64 dEnergyIncrement_dTemperature{};
-    /// Derivative of energy increment wrt global comp fraction
-    real64 dEnergyIncrement_dComponents[maxNumComponents]{};
+    /// Derivative of energy increment wrt comp density
+    real64 dEnergyIncrement_dComponents[1][maxNumComponents]{};
 
     // Storage for mass/energy residual and degrees of freedom
 

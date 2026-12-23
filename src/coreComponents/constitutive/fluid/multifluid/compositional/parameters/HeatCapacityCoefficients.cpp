@@ -19,11 +19,14 @@
 
 #include "HeatCapacityCoefficients.hpp"
 #include "ComponentProperties.hpp"
+#include "ComponentType.hpp"
 #include "EquationOfState.hpp"
 #include "constitutive/fluid/multifluid/MultiFluidBase.hpp"
 #include "constitutive/fluid/multifluid/MultiFluidConstants.hpp"
 #include "dataRepository/InputFlags.hpp"
-#include "common/Units.hpp"
+#include "functions/FunctionManager.hpp"
+#include "functions/TableFunction.hpp"
+#include "common/PhysicsConstants.hpp"
 
 namespace geos
 {
@@ -63,6 +66,13 @@ void HeatCapacityCoefficients::registerParametersImpl( MultiFluidBase * fluid )
   fluid->registerWrapper( viewKeyStruct::componentHeatCapacityCoefficientsString(), &m_coefficients ).
     setInputFlag( dataRepository::InputFlags::REQUIRED ).
     setDescription( "The polynomial coefficients for the specific heat capacity of each component." );
+
+  fluid->registerWrapper( viewKeyStruct::waterEnthalpyTableString(), &m_waterEnthalpyTableName ).
+    setInputFlag( dataRepository::InputFlags::OPTIONAL ).
+    setDescription( "Name of a 2D table function of pressure [Pa] and temperature [K] giving the molar enthalpy [J/mol] "
+                    "of liquid water, on the same basis as the ideal-gas enthalpy (zero for ideal-gas steam at "
+                    "the reference temperature unless reference enthalpies are given). When set, it replaces the "
+                    "equation-of-state enthalpy of the water component in the aqueous phase." );
 
   // Register extra wrappers to enable auto-cloning
   fluid->registerWrapper( "heatCapacityPhaseTypes", &m_phaseTypes ).
@@ -184,9 +194,54 @@ void HeatCapacityCoefficients::postInputInitializationImpl( MultiFluidBase const
                                   m_referenceTemperature ),
                         InputError );
 
-  // Follow the CO2 brine example and validate in the range [10,200] deg C
-  real64 const minTemperature = LvArray::math::min( 0.0, units::convertCToK( 10.0 ) - m_referenceTemperature );
-  real64 const maxTemperature = LvArray::math::max( 0.0, units::convertCToK( 200.0 ) - m_referenceTemperature );
+  if( !m_waterEnthalpyTableName.empty() )
+  {
+    arrayView1d< integer const > const componentTypes = componentProperties.getComponentType();
+    bool hasWater = false;
+    for( integer ic = 0; ic < numComps; ++ic )
+    {
+      hasWater = hasWater || isComponentType( componentTypes[ic], ComponentType::Water );
+    }
+    GEOS_THROW_IF( !hasWater,
+                   GEOS_FMT( "{}: '{}' requires a water component named H2O.",
+                             fluid->getFullName(), viewKeyStruct::waterEnthalpyTableString() ),
+                   InputError );
+    GEOS_THROW_IF( ipA < 0,
+                   GEOS_FMT( "{}: '{}' requires an aqueous phase.",
+                             fluid->getFullName(), viewKeyStruct::waterEnthalpyTableString() ),
+                   InputError );
+
+    TableFunction * const table = FunctionManager::getInstance().getGroupPointer< TableFunction >( m_waterEnthalpyTableName );
+    GEOS_THROW_IF( table == nullptr,
+                   GEOS_FMT( "{}: '{}' table function {} not found.",
+                             fluid->getFullName(), viewKeyStruct::waterEnthalpyTableString(), m_waterEnthalpyTableName ),
+                   InputError );
+    table->initializeFunction();
+    GEOS_THROW_IF_NE_MSG( table->numDimensions(), 2,
+                          GEOS_FMT( "{}: '{}' table function {} must have two dimensions (pressure and temperature).",
+                                    fluid->getFullName(), viewKeyStruct::waterEnthalpyTableString(), m_waterEnthalpyTableName ),
+                          InputError );
+  }
+
+  // Determine temperature range
+  constexpr real64 zeroC = constants::zeroDegreesCelsiusInKelvin;
+  real64 minTemperature = LvArray::math::min( zeroC, m_referenceTemperature );
+  real64 maxTemperature = LvArray::math::max( zeroC, m_referenceTemperature );
+  auto const criticalTemperature = componentProperties.getComponentCriticalTemperature();
+  for( integer ic = 0; ic < numComps; ++ic )
+  {
+    minTemperature = LvArray::math::min( minTemperature, criticalTemperature[ic] );
+    maxTemperature = LvArray::math::max( maxTemperature, criticalTemperature[ic] );
+  }
+
+  // Extend interval by 10% in each direction
+  real64 const dt = LvArray::math::max( maxTemperature - minTemperature, 100.0 );
+  minTemperature -= 0.1 * dt;
+  maxTemperature += 0.1 * dt;
+
+  // Transform to reference temperature space
+  minTemperature -= m_referenceTemperature;
+  maxTemperature -= m_referenceTemperature;
 
   real64 negT = 0.0;
   real64 negHT = 0.0;

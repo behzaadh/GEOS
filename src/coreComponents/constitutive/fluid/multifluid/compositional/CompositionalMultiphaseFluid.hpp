@@ -86,10 +86,10 @@ public:
 
   virtual string getCatalogName() const override { return catalogName(); }
 
+  virtual bool isThermal() const override { return isThermalType(); }
+
   virtual void allocateConstitutiveData( dataRepository::Group & parent,
                                          localIndex const numPts ) override;
-
-  bool isThermal() const override { return isThermalType(); }
 
   // TODO: This method should be implemented if an incorrect extrapolation of the pressure and temperature is encountered in the kernel
   /**
@@ -197,9 +197,19 @@ using CompositionalThermalTwoPhasePhillipsBrine = CompositionalMultiphaseFluid<
   compositional::NegativeTwoPhaseFlashModel,
   compositional::PhaseModel< compositional::PhillipsBrineDensity, compositional::PhillipsBrineViscosity, compositional::CompositionalEnthalpy >,
   compositional::PhaseModel< compositional::CompositionalDensity, compositional::LohrenzBrayClarkViscosity, compositional::CompositionalEnthalpy > >;
-using CompositionalThermalKValuePhillipsBrine = CompositionalMultiphaseFluid<
+using CompositionalTwoPhaseKValueThermalFluidLohrenzBrayClark = CompositionalMultiphaseFluid<
+  compositional::KValueFlashModel< 2 >,
+  compositional::PhaseModel< compositional::CompositionalDensity, compositional::LohrenzBrayClarkViscosity, compositional::CompositionalEnthalpy >,
+  compositional::PhaseModel< compositional::CompositionalDensity, compositional::LohrenzBrayClarkViscosity, compositional::CompositionalEnthalpy > >;
+using CompositionalTwoPhaseKValueThermalFluidPhillipsBrine = CompositionalMultiphaseFluid<
   compositional::KValueFlashModel< 2 >,
   compositional::PhaseModel< compositional::PhillipsBrineDensity, compositional::PhillipsBrineViscosity, compositional::CompositionalEnthalpy >,
+  compositional::PhaseModel< compositional::CompositionalDensity, compositional::LohrenzBrayClarkViscosity, compositional::CompositionalEnthalpy > >;
+using CompositionalThermalKValuePhillipsBrine = CompositionalTwoPhaseKValueThermalFluidPhillipsBrine;
+using CompositionalThreePhaseKValueThermalFluidLohrenzBrayClark = CompositionalMultiphaseFluid<
+  compositional::KValueFlashModel< 3 >,
+  compositional::PhaseModel< compositional::CompositionalDensity, compositional::LohrenzBrayClarkViscosity, compositional::CompositionalEnthalpy >,
+  compositional::PhaseModel< compositional::CompositionalDensity, compositional::LohrenzBrayClarkViscosity, compositional::CompositionalEnthalpy >,
   compositional::PhaseModel< compositional::CompositionalDensity, compositional::LohrenzBrayClarkViscosity, compositional::CompositionalEnthalpy > >;
 
 } /* namespace constitutive */

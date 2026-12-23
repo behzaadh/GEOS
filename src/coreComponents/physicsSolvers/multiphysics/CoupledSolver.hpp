@@ -402,14 +402,36 @@ public:
              real64 const & currentDt,
              DomainPartition & domain ) override
   {
+    real64 const nextDt = setNextDtWithoutSchedule( currentTime, currentDt, domain );
+    return limitDtBySchedule( currentTime, nextDt, domain );
+  }
+
+  virtual real64
+  setNextDtWithoutSchedule( real64 const & currentTime,
+                            real64 const & currentDt,
+                            DomainPartition & domain ) override
+  {
     real64 nextDt = PhysicsSolverBase::setNextDt( currentTime, currentDt, domain );
     forEachArgInTuple( m_solvers, [&]( auto & solver, auto )
     {
       real64 const singlePhysicsNextDt =
-        solver->setNextDt( currentTime, currentDt, domain );
+        solver->setNextDtWithoutSchedule( currentTime, currentDt, domain );
       nextDt = LvArray::math::min( singlePhysicsNextDt, nextDt );
     } );
     return nextDt;
+  }
+
+  virtual real64
+  limitDtBySchedule( real64 const & currentTime,
+                     real64 const & dt,
+                     DomainPartition & domain ) override
+  {
+    real64 limitedDt = PhysicsSolverBase::limitDtBySchedule( currentTime, dt, domain );
+    forEachArgInTuple( m_solvers, [&]( auto & solver, auto )
+    {
+      limitedDt = LvArray::math::min( solver->limitDtBySchedule( currentTime, limitedDt, domain ), limitedDt );
+    } );
+    return limitedDt;
   }
 
   virtual void cleanup( real64 const time_n,

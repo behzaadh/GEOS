@@ -91,7 +91,9 @@
         "constitutive::CompositionalKValueLohrenzBrayClarkViscosity",
         "constitutive::CompositionalThermalTwoPhaseLohrenzBrayClarkViscosity",
         "constitutive::CompositionalThermalTwoPhasePhillipsBrine",
-        "constitutive::CompositionalThermalKValuePhillipsBrine",
+        "constitutive::CompositionalTwoPhaseKValueThermalFluidLohrenzBrayClark",
+        "constitutive::CompositionalTwoPhaseKValueThermalFluidPhillipsBrine",
+        "constitutive::CompositionalThreePhaseKValueThermalFluidLohrenzBrayClark",
         "constitutive::CompositionalThreePhaseLohrenzBrayClarkViscosity",
         "constitutive::CompositionalTwoPhaseConstantViscosity",
         "constitutive::CompositionalTwoPhaseLohrenzBrayClarkViscosity",
@@ -131,7 +133,9 @@
         "constitutive::CO2BrineEzrokhiThermalFluid",
         "constitutive::CompositionalThermalTwoPhaseLohrenzBrayClarkViscosity",
         "constitutive::CompositionalThermalTwoPhasePhillipsBrine",
-        "constitutive::CompositionalThermalKValuePhillipsBrine"
+        "constitutive::CompositionalTwoPhaseKValueThermalFluidLohrenzBrayClark",
+        "constitutive::CompositionalTwoPhaseKValueThermalFluidPhillipsBrine",
+        "constitutive::CompositionalThreePhaseKValueThermalFluidLohrenzBrayClark"
       ]
     },
     "NCOMP_BOUNDS": {
@@ -210,7 +214,9 @@
         "constitutive::CompositionalKValueLohrenzBrayClarkViscosity",
         "constitutive::CompositionalThermalTwoPhaseLohrenzBrayClarkViscosity",
         "constitutive::CompositionalThermalTwoPhasePhillipsBrine",
-        "constitutive::CompositionalThermalKValuePhillipsBrine",
+        "constitutive::CompositionalTwoPhaseKValueThermalFluidLohrenzBrayClark",
+        "constitutive::CompositionalTwoPhaseKValueThermalFluidPhillipsBrine",
+        "constitutive::CompositionalThreePhaseKValueThermalFluidLohrenzBrayClark",
         "constitutive::CompositionalThreePhaseLohrenzBrayClarkViscosity",
         "constitutive::CompositionalTwoPhaseConstantViscosity",
         "constitutive::CompositionalTwoPhaseLohrenzBrayClarkViscosity",
@@ -239,7 +245,9 @@
         "constitutive::CompositionalKValueLohrenzBrayClarkViscosity",
         "constitutive::CompositionalThermalTwoPhaseLohrenzBrayClarkViscosity",
         "constitutive::CompositionalThermalTwoPhasePhillipsBrine",
-        "constitutive::CompositionalThermalKValuePhillipsBrine",
+        "constitutive::CompositionalTwoPhaseKValueThermalFluidLohrenzBrayClark",
+        "constitutive::CompositionalTwoPhaseKValueThermalFluidPhillipsBrine",
+        "constitutive::CompositionalThreePhaseKValueThermalFluidLohrenzBrayClark",
         "constitutive::CompositionalThreePhaseLohrenzBrayClarkViscosity",
         "constitutive::CompositionalTwoPhaseConstantViscosity",
         "constitutive::CompositionalTwoPhaseLohrenzBrayClarkViscosity",

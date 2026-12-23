@@ -29,6 +29,7 @@
 #include "DuvautLionsSolid.hpp"
 #include "constitutive/permeability/ConstantPermeability.hpp"
 #include "constitutive/permeability/CarmanKozenyPermeability.hpp"
+#include "constitutive/permeability/PorosityMultiplierPermeability.hpp"
 
 namespace geos
 {
@@ -72,6 +73,13 @@ typedef PorousSolid< DuvautLionsSolid< DruckerPrager >, CarmanKozenyPermeability
 typedef PorousSolid< DuvautLionsSolid< DruckerPragerExtended >, CarmanKozenyPermeability > PorousViscoDruckerPragerExtendedCK;
 typedef PorousSolid< DuvautLionsSolid< ModifiedCamClay >, CarmanKozenyPermeability > PorousViscoModifiedCamClayCK;
 typedef PorousSolid< ModifiedCamClay, CarmanKozenyPermeability > PorousModifiedCamClayCK;
+typedef PorousSolid< ElasticIsotropic, PorosityMultiplierPermeability > PorousElasticIsotropicPM;
+typedef PorousSolid< DruckerPrager, PorosityMultiplierPermeability > PorousDruckerPragerPM;
+typedef PorousSolid< DruckerPragerExtended, PorosityMultiplierPermeability > PorousDruckerPragerExtendedPM;
+typedef PorousSolid< ModifiedCamClay, PorosityMultiplierPermeability > PorousModifiedCamClayPM;
+typedef PorousSolid< DuvautLionsSolid< DruckerPrager >, PorosityMultiplierPermeability > PorousViscoDruckerPragerPM;
+typedef PorousSolid< DuvautLionsSolid< DruckerPragerExtended >, PorosityMultiplierPermeability > PorousViscoDruckerPragerExtendedPM;
+typedef PorousSolid< DuvautLionsSolid< ModifiedCamClay >, PorosityMultiplierPermeability > PorousViscoModifiedCamClayPM;
 
 
 REGISTER_CATALOG_ENTRY( ConstitutiveBase, PorousElasticIsotropicConstant, string const &, Group * const )
@@ -94,6 +102,13 @@ REGISTER_CATALOG_ENTRY( ConstitutiveBase, PorousModifiedCamClayCK, string const 
 REGISTER_CATALOG_ENTRY( ConstitutiveBase, PorousViscoDruckerPragerCK, string const &, Group * const )
 REGISTER_CATALOG_ENTRY( ConstitutiveBase, PorousViscoDruckerPragerExtendedCK, string const &, Group * const )
 REGISTER_CATALOG_ENTRY( ConstitutiveBase, PorousViscoModifiedCamClayCK, string const &, Group * const )
+REGISTER_CATALOG_ENTRY( ConstitutiveBase, PorousElasticIsotropicPM, string const &, Group * const )
+REGISTER_CATALOG_ENTRY( ConstitutiveBase, PorousDruckerPragerPM, string const &, Group * const )
+REGISTER_CATALOG_ENTRY( ConstitutiveBase, PorousDruckerPragerExtendedPM, string const &, Group * const )
+REGISTER_CATALOG_ENTRY( ConstitutiveBase, PorousModifiedCamClayPM, string const &, Group * const )
+REGISTER_CATALOG_ENTRY( ConstitutiveBase, PorousViscoDruckerPragerPM, string const &, Group * const )
+REGISTER_CATALOG_ENTRY( ConstitutiveBase, PorousViscoDruckerPragerExtendedPM, string const &, Group * const )
+REGISTER_CATALOG_ENTRY( ConstitutiveBase, PorousViscoModifiedCamClayPM, string const &, Group * const )
 
 
 }

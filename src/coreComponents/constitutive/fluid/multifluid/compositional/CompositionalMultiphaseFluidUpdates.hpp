@@ -82,6 +82,24 @@ public:
                        real64 const temperature,
                        arraySlice1d< real64 const, compflow::USD_COMP - 1 > const & composition ) const override;
 
+  GEOS_HOST_DEVICE
+  GEOS_FORCE_INLINE
+  void copyQuadraturePoint( localIndex const k,
+                            localIndex const qSrc,
+                            localIndex const qDst ) const
+  {
+    MultiFluidBase::KernelWrapper::copyQuadraturePoint( k, qSrc, qDst );
+    integer const numKPhases = LvArray::integerConversion< integer >( m_kValues.size( 2 ) );
+    integer const numComp = numComponents();
+    for( integer ip = 0; ip < numKPhases; ++ip )
+    {
+      for( integer ic = 0; ic < numComp; ++ic )
+      {
+        m_kValues( k, qDst, ip, ic ) = m_kValues( k, qSrc, ip, ic );
+      }
+    }
+  }
+
 protected:
   GEOS_HOST_DEVICE
   void compute( real64 const pressure,
@@ -371,6 +389,7 @@ CompositionalMultiphaseFluidUpdates< FLASH, PHASES... >::compute(
   //    density consistent with the enthalpy units must be selected explicitly.
   if constexpr (isThermalType())
   {
+    // Enthalpy is J/mol when !m_useMass, so U = H - P/rho must use the molar density
     computeInternalEnergy( pressure,
                            phaseFraction,
                            m_useMass ? phaseMassDensity : phaseDensity,

@@ -49,6 +49,7 @@ PhysicsSolverBase::PhysicsSolverBase( string const & name,
   ExecutableGroup( name, parent ),
   m_cflFactor(),
   m_nextDt( 1e99 ),
+  m_dtBeforeScheduleLimit( -1.0 ),
   m_dofManager( name ),
   m_usePhysicsScaling( 1 ),
   m_linearSolverParameters( groupKeyStruct::linearSolverParametersString(), this ),
@@ -108,6 +109,11 @@ PhysicsSolverBase::PhysicsSolverBase( string const & name,
 
   registerWrapper( viewKeyStruct::numTimestepsSinceLastDtCutString(), &m_numTimestepsSinceLastDtCut ).
     setApplyDefaultValue( -1 ).
+    setInputFlag( InputFlags::FALSE ).
+    setRestartFlags( RestartFlags::WRITE_AND_READ );
+
+  registerWrapper( viewKeyStruct::dtBeforeScheduleLimitString(), &m_dtBeforeScheduleLimit ).
+    setApplyDefaultValue( -1.0 ).
     setInputFlag( InputFlags::FALSE ).
     setRestartFlags( RestartFlags::WRITE_AND_READ );
 
@@ -312,16 +318,37 @@ bool PhysicsSolverBase::execute( real64 const time_n,
 
   integer const maxSubSteps = m_nonlinearSolverParameters.m_maxSubSteps;
 
+  // When enabled, a step that was shortened only to land on a target time (event time, end of the cycle)
+  // does not reset the time-step growth: the solver resumes the size it requested before the truncation.
+  // Level 2 also does this for steps shortened to land on a schedule time of the solver (e.g. well table times).
+  integer const resumeLevel = m_nonlinearSolverParameters.resumeTimeStepAfterTruncation();
+  bool const resumeAfterTruncation = resumeLevel > 0;
+  bool const resumeAfterScheduleLimit = resumeLevel > 1;
+  constexpr real64 relTol = 1e-12;
+  // Size the solver would have taken without truncation (m_nextDt is what it requested from the event manager;
+  // the default 1e99 means "no request", in which case there is nothing to resume).
+  real64 dtBeforeTruncation = ( m_nextDt < 1e99 && dt < m_nextDt * ( 1.0 - relTol ) ) ? m_nextDt : -1.0;
+  if( resumeAfterScheduleLimit )
+  {
+    // the request m_nextDt itself may have been shortened to land on a schedule time at the end of the previous cycle
+    dtBeforeTruncation = LvArray::math::max( dtBeforeTruncation, m_dtBeforeScheduleLimit );
+  }
+  m_dtBeforeScheduleLimit = -1.0;
+
   // Keep track of substeps. It is useful to output these.
   stdVector< real64 > subStepDts( maxSubSteps, 0.0 );
   integer numOfSubSteps = 0;
+
+  // next time-step size recommended after the last accepted sub-step
+  real64 recommendedDt = dt;
 
   for( integer subStep = 0; subStep < maxSubSteps && dtRemaining > 0.0; ++subStep )
   {
     // reset number of nonlinear and linear iterations
     getIterationStats().resetCurrentTimeStepStatistics();
+    real64 const dtRequested = nextDt;
     real64 const dtAccepted = solverStep( time_n + (dt - dtRemaining),
-                                          nextDt,
+                                          dtRequested,
                                           cycleNumber,
                                           domain );
 
@@ -338,9 +365,50 @@ bool PhysicsSolverBase::execute( real64 const time_n,
      * */
     dtRemaining -= dtAccepted;
 
+    real64 const currentTime = time_n + (dt - dtRemaining);
+    if( resumeAfterTruncation )
+    {
+      real64 unscheduledDt = setNextDtWithoutSchedule( currentTime, dtAccepted, domain );
+      real64 const origUnscheduledDt = unscheduledDt;
+
+      if( dtBeforeTruncation > 0.0 )
+      {
+        // Only resume if the truncated step went smoothly: no time-step cut, and the solver's own
+        // convergence/state-change heuristics did not ask for a step smaller than the one just taken.
+        bool const stepWasCut = dtAccepted < dtRequested * ( 1.0 - relTol );
+        if( !stepWasCut &&
+            unscheduledDt >= dtAccepted * ( 1.0 - relTol ) &&
+            unscheduledDt < dtBeforeTruncation * ( 1.0 - relTol ) )
+        {
+          unscheduledDt = dtBeforeTruncation;
+        }
+      }
+      dtBeforeTruncation = -1.0;
+
+      // the next step must still honor the solver's own schedule (e.g. well table times)
+      real64 const scheduledDt = limitDtBySchedule( currentTime, unscheduledDt, domain );
+      if( unscheduledDt > origUnscheduledDt && scheduledDt > origUnscheduledDt * ( 1.0 + relTol ) )
+      {
+        GEOS_LOG_LEVEL_RANK_0( logInfo::TimeStep,
+                               GEOS_FMT( "{}: resuming time step {} s requested before truncation (instead of {} s)",
+                                         getName(), scheduledDt, origUnscheduledDt ) );
+      }
+      recommendedDt = scheduledDt;
+
+      if( resumeAfterScheduleLimit && scheduledDt < unscheduledDt * ( 1.0 - relTol ) )
+      {
+        // The recommendation was shortened to land on a schedule time: remember the unscheduled size to resume after it.
+        dtBeforeTruncation = unscheduledDt;
+      }
+    }
+    else if( dtRemaining > 0.0 )
+    {
+      recommendedDt = setNextDt( currentTime, dtAccepted, domain );
+    }
+
     if( dtRemaining > 0.0 )
     {
-      nextDt = setNextDt( time_n + (dt - dtRemaining), dtAccepted, domain );
+      nextDt = recommendedDt;
       if( nextDt < dtRemaining )
       {
         // better to do two equal steps than one big and one small (even potentially tiny)
@@ -359,6 +427,10 @@ bool PhysicsSolverBase::execute( real64 const time_n,
         GEOS_LOG_LEVEL_RANK_0_ON_GROUP( logInfo::Convergence,
                                         GEOS_FMT( "{}: shortening time step to {} to match remaining time", getName(), nextDt ),
                                         m_nonlinearSolverParameters );
+      }
+      if( resumeAfterTruncation && nextDt < recommendedDt * ( 1.0 - relTol ) )
+      {
+        dtBeforeTruncation = LvArray::math::max( dtBeforeTruncation, recommendedDt );
       }
     }
 
@@ -385,7 +457,20 @@ bool PhysicsSolverBase::execute( real64 const time_n,
   }
 
   // Decide what to do with the next Dt for the event running the solver.
-  m_nextDt = setNextDt( time_n + dt, nextDt, domain );
+  if( resumeAfterTruncation && numOfSubSteps > 0 )
+  {
+    // recommendation computed from the last accepted sub-step (and possibly restored above)
+    m_nextDt = recommendedDt;
+    if( resumeAfterScheduleLimit && dtBeforeTruncation > recommendedDt * ( 1.0 + relTol ) )
+    {
+      // carry over to the next cycle: the event manager will not see that m_nextDt was shortened by the schedule
+      m_dtBeforeScheduleLimit = dtBeforeTruncation;
+    }
+  }
+  else
+  {
+    m_nextDt = setNextDt( time_n + dt, nextDt, domain );
+  }
 
   logEndOfCycleInformation( cycleNumber, numOfSubSteps, subStepDts );
 
@@ -1117,6 +1202,15 @@ bool PhysicsSolverBase::solveNonlinearSystem( real64 const & time_n,
                                  "        Line search failed to produce reduced residual. Exiting Newton Loop." );
           break;
         }
+      }
+      else if( residualNorm < newtonTol && newtonIter >= minNewtonIter )
+      {
+        // Line search undoes part of the previous update and reassembles. If that already
+        // meets the nonlinear tolerance, accept convergence instead of taking another
+        // undamped Newton step that can recreate a non-smooth residual (observed as a
+        // sticky Rvol oscillation on thermal compositional cases).
+        isNewtonConverged = true;
+        break;
       }
     }
 

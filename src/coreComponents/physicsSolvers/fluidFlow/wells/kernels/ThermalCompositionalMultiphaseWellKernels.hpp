@@ -82,8 +82,9 @@ public:
     arraySlice2d< real64 const, multifluid::USD_PHASE_DC - 2 > dPhaseMassDens = m_dPhaseMassDens[ei][0];
 
     real64 & dTotalMassDens_dT = m_dTotalMassDens[ei][Deriv::dT];
+    dTotalMassDens_dT = 0.0;
 
-    // Call the base compute the compute the total mass density and derivatives
+    // Call the base compute to compute the total mass density and derivatives
     return Base::compute( ei, [&]( localIndex const ip )
     {
       dTotalMassDens_dT += dPhaseVolFrac[ip][Deriv::dT] * phaseMassDens[ip] + phaseVolFrac[ip] * dPhaseMassDens[ip][Deriv::dT];
@@ -183,11 +184,14 @@ public:
     m_isProducer( wellControls.isProducer() ),
     m_currentControl( wellControls.getControl() ),
     m_targetBHP( wellControls.getTargetBHP( time ) ),
+    m_injectionTemperature( wellControls.isProducer() ? 0.0 : wellControls.getInjectionTemperature( time ) ),
     m_volume( subRegion.getElementVolume() ),
+    m_connRate_n( subRegion.getField< fields::well::connectionRate_n >() ),
     m_phaseDens_n( fluid.phaseDensity_n() ),
     m_totalDens_n( fluid.totalDensity_n() ),
-    m_phaseVolFraction_n( subRegion.getField< fields::well::phaseVolumeFraction_n >()),
-    m_phaseInternalEnergy_n( fluid.phaseInternalEnergy_n() )
+    m_phaseVolFraction_n( subRegion.getField< fields::well::phaseVolumeFraction_n >() ),
+    m_phaseInternalEnergy_n( fluid.phaseInternalEnergy_n() ),
+    m_phaseEnthalpy_n( fluid.phaseEnthalpy_n() )
   {
     const WellConstraintBase * currentConstraint = wellControls.getCurrentConstraint();
     ConstraintTypeId currentControl = wellControls.getControl();
@@ -215,14 +219,51 @@ public:
                                      real64 & massNormalizer,
                                      real64 & energyNormalizer ) const
   {
-    massNormalizer = LvArray::math::max( m_minNormalizer, m_totalDens_n[iwelem][0] *  m_volume[iwelem] );
+    massNormalizer = LvArray::math::max( m_minNormalizer, m_totalDens_n[iwelem][0] * m_volume[iwelem] );
 
+    real64 storageEnergy = 0.0;
+    real64 volEnthalpy = 0.0;
     for( integer ip = 0; ip < m_numPhases; ++ip )
     {
-      energyNormalizer += m_phaseInternalEnergy_n[iwelem][0][ip] * m_phaseDens_n[iwelem][0][ip] * m_phaseVolFraction_n[iwelem][ip] *   m_volume[iwelem];
+      real64 const phaseAmountPerVol = m_phaseDens_n[iwelem][0][ip] * m_phaseVolFraction_n[iwelem][ip];
+      storageEnergy += m_phaseInternalEnergy_n[iwelem][0][ip] * phaseAmountPerVol * m_volume[iwelem];
+      volEnthalpy += m_phaseEnthalpy_n[iwelem][0][ip] * phaseAmountPerVol;
     }
-    // warning: internal energy can be negative
-    energyNormalizer = LvArray::math::max( m_minNormalizer, LvArray::math::abs( energyNormalizer ) );
+
+    // Wellbore segments have small storage volume compared to dt * rate throughput.
+    // Include the advective energy throughput scale consistent with the MASSBAL normalizer
+    // (using both the previous-step rate and the current-step constraint rate so sudden
+    // rate increases do not under-normalize ENERGYBAL relative to MASSBAL).
+    real64 massFlowScale = m_dt * LvArray::math::abs( m_connRate_n[iwelem] );
+    if( m_isProducer )
+    {
+      real64 const refDens = ( m_targetPhaseIndex >= 0 )
+                           ? m_phaseDens_n[iwelem][0][m_targetPhaseIndex]
+                           : m_totalDens_n[iwelem][0];
+      massFlowScale = LvArray::math::max( massFlowScale, m_dt * LvArray::math::abs( m_constraintValue ) * refDens );
+    }
+    else
+    {
+      if( m_currentControl == ConstraintTypeId::MASSRATE )
+      {
+        massFlowScale = LvArray::math::max( massFlowScale, m_dt * LvArray::math::abs( m_constraintValue ) );
+      }
+      else
+      {
+        massFlowScale = LvArray::math::max( massFlowScale, m_dt * LvArray::math::abs( m_constraintValue ) * m_totalDens_n[iwelem][0] );
+      }
+    }
+
+    real64 flowEnergy = 0.0;
+    real64 const totalDens = m_totalDens_n[iwelem][0];
+    if( totalDens > m_minNormalizer )
+    {
+      flowEnergy = massFlowScale * LvArray::math::abs( volEnthalpy ) / totalDens;
+    }
+
+    // warning: internal energy and enthalpy can be negative
+    energyNormalizer = LvArray::math::max( LvArray::math::abs( storageEnergy ), flowEnergy );
+    energyNormalizer = LvArray::math::max( m_minNormalizer, energyNormalizer );
   }
 
   GEOS_HOST_DEVICE
@@ -320,9 +361,19 @@ public:
       // step 3: energy residual
       if( idof == WJ_ROFFSET::ENERGYBAL )
       {
-        real64 massNormalizer = 0.0, energyNormalizer = 0.0;
-        computeMassEnergyNormalizers( iwelem, massNormalizer, energyNormalizer );
-        real64 const valEnergy = LvArray::math::abs( m_localResidual[stack.localRow + WJ_ROFFSET::ENERGYBAL] ) / energyNormalizer;
+        real64 valEnergy = 0.0;
+        if( !m_isProducer && m_isLocallyOwned && iwelem == m_iwelemControl )
+        {
+          // Top injector segment enforces the Dirichlet BC T_top - T_inj = 0
+          real64 const tempNormalizer = LvArray::math::max( m_minNormalizer, LvArray::math::abs( m_injectionTemperature ) );
+          valEnergy = LvArray::math::abs( m_localResidual[stack.localRow + WJ_ROFFSET::ENERGYBAL] ) / tempNormalizer;
+        }
+        else
+        {
+          real64 massNormalizer = 0.0, energyNormalizer = 0.0;
+          computeMassEnergyNormalizers( iwelem, massNormalizer, energyNormalizer );
+          valEnergy = LvArray::math::abs( m_localResidual[stack.localRow + WJ_ROFFSET::ENERGYBAL] ) / energyNormalizer;
+        }
         if( valEnergy > stack.localValue[1] )
         {
           stack.localValue[1] = valEnergy;
@@ -375,16 +426,21 @@ protected:
   ConstraintTypeId const m_currentControl;
   real64 m_constraintValue = 0.0;
   real64 m_targetBHP;
+  real64 m_injectionTemperature;
 
 
   /// View on the volume
   arrayView1d< real64 const > const m_volume;
+
+  /// View on the connection rate at the previous converged time step
+  arrayView1d< real64 const > const m_connRate_n;
 
   /// View on phase/total density at the previous converged time step
   arrayView3d< real64 const, multifluid::USD_PHASE > const m_phaseDens_n;
   arrayView2d< real64 const, multifluid::USD_FLUID > const m_totalDens_n;
   arrayView2d< real64 const, compflow::USD_PHASE > const m_phaseVolFraction_n;
   arrayView3d< real64 const, multifluid::USD_PHASE > const m_phaseInternalEnergy_n;
+  arrayView3d< real64 const, multifluid::USD_PHASE > const m_phaseEnthalpy_n;
 
 };
 
@@ -460,6 +516,8 @@ public:
   using Base::m_dPhaseVolFrac;
   using Base::m_dPoro_dPres;
   using Base::m_elemGhostRank;
+  using Base::m_isProducer;
+  using Base::m_iwelemControl;
   using Base::m_localMatrix;
   using Base::m_localRhs;
   using Base::m_numPhases;
@@ -472,6 +530,7 @@ public:
   using Base::m_porosity;
   using Base::m_porosity_n;
   using Base::m_rankOffset;
+  using Base::m_thermalEffectsEnabled;
   using Base::m_volume;
   using Base::numComp;
   using Base::numDof;
@@ -493,6 +552,7 @@ public:
   ElementBasedAssemblyKernel( localIndex const numPhases,
                               bool const thermalEffectsEnabled,
                               integer const isProducer,
+                              real64 const injectionTemperature,
                               globalIndex const rankOffset,
                               string const dofKey,
                               WellElementSubRegion const & subRegion,
@@ -501,9 +561,11 @@ public:
                               arrayView1d< real64 > const & localRhs,
                               BitFlags< isothermalCompositionalMultiphaseBaseKernels::KernelFlags > const kernelFlags )
     : Base( numPhases, thermalEffectsEnabled, isProducer, rankOffset, dofKey, subRegion, fluid, localMatrix, localRhs, kernelFlags ),
-    m_phaseInternalEnergy_n( fluid.phaseInternalEnergy_n()),
-    m_phaseInternalEnergy( fluid.phaseInternalEnergy()),
-    m_dPhaseInternalEnergy( fluid.dPhaseInternalEnergy())
+    m_injectionTemperature( injectionTemperature ),
+    m_temperature( subRegion.getField< fields::well::temperature >() ),
+    m_phaseInternalEnergy_n( fluid.phaseInternalEnergy_n() ),
+    m_phaseInternalEnergy( fluid.phaseInternalEnergy() ),
+    m_dPhaseInternalEnergy( fluid.dPhaseInternalEnergy() )
   {}
 
   struct StackVariables : public Base::StackVariables
@@ -613,6 +675,20 @@ public:
   void complete( localIndex const ei,
                  StackVariables & stack ) const
   {
+    if( m_thermalEffectsEnabled && !m_isProducer && ei == m_iwelemControl )
+    {
+      // For the top injector segment, replace the energy balance equation with the
+      // Dirichlet injection-temperature BC: T_top - T_inj(time) = 0.
+      // Preserve d(mass, vol)/dT in the other rows so the Jacobian stays exact.
+      integer constexpr energyRow = numEqn - 1;
+      for( integer i = 0; i < numDof; ++i )
+      {
+        stack.localJacobian[energyRow][i] = 0.0;
+      }
+      stack.localJacobian[energyRow][numDof - 1] = 1.0;
+      stack.localResidual[energyRow] = m_temperature[ei] - m_injectionTemperature;
+    }
+
     // Assemble the component mass balance equations and volume balance equations
     // Energy balance equation updates to solver matrices included in Base class
     Base::complete( ei, stack );
@@ -620,6 +696,12 @@ public:
   }
 
 protected:
+  /// Prescribed injection temperature at the current time step (for injectors)
+  real64 const m_injectionTemperature;
+
+  /// View on well element temperature
+  arrayView1d< real64 const > const m_temperature;
+
   /// View on derivative of porosity w.r.t temperature
   arrayView2d< real64 const > const m_dPoro_dTemp;
 
@@ -654,6 +736,7 @@ public:
                    localIndex const numPhases,
                    integer const thermalEffectsEnabled,
                    integer const isProducer,
+                   real64 const injectionTemperature,
                    globalIndex const rankOffset,
                    BitFlags< isothermalCompositionalMultiphaseBaseKernels::KernelFlags > kernelFlags,
                    string const dofKey,
@@ -667,7 +750,7 @@ public:
       localIndex constexpr NUM_COMP = NC();
 
       ElementBasedAssemblyKernel< NUM_COMP >
-      kernel( numPhases, thermalEffectsEnabled, isProducer, rankOffset, dofKey, subRegion, fluid, localMatrix, localRhs, kernelFlags );
+      kernel( numPhases, thermalEffectsEnabled, isProducer, injectionTemperature, rankOffset, dofKey, subRegion, fluid, localMatrix, localRhs, kernelFlags );
       ElementBasedAssemblyKernel< NUM_COMP >::template
       launch< POLICY, ElementBasedAssemblyKernel< NUM_COMP > >( subRegion.size(), kernel );
     } );
@@ -799,25 +882,17 @@ public:
     using namespace compositionalMultiphaseUtilities;
     if( stack.numConnectedElems ==1 )
     {
+      // Top injector segment enforces the Dirichlet BC T_top - T_inj = 0 on its ENERGYBAL row.
+      if( !m_isProducer && m_globalWellElementIndex[iwelem] == 0 )
+      {
+        return;
+      }
+
       // Setup Jacobian global row indicies for energy equation
       globalIndex oneSidedEqnRowIndices  = stack.offsetUp + WJ_ROFFSET::ENERGYBAL - m_rankOffset;
 
       if( oneSidedEqnRowIndices  >= 0 && oneSidedEqnRowIndices < m_localMatrix.numRows() )
       {
-
-        if( !m_isProducer  && m_globalWellElementIndex[iwelem] == 0 )
-        {
-          // For top segment energy balance eqn replaced with  T(n+1) - T = 0
-          // No other energy balance derivatives
-          // Assumption is global index == 0 is top segment with fixed temp BC
-          for( integer i=0; i< CP_Deriv::nDer; i++ )
-          {
-            stack.localEnergyFluxJacobian[0][i] = 0.0;
-          }
-          stack.localEnergyFluxJacobian_dQ[0][0]=0;
-          stack.localEnergyFlux[0]=0;
-        }
-
 
         // Setup Jacobian global col indicies  ( Mapping from local jac order to well jac order)
         globalIndex oneSidedDofColIndices_dRate =   stack.offsetCurrent + WJ_COFFSET::dQ;
@@ -847,20 +922,6 @@ public:
       globalIndex row_current = stack.offsetCurrent + WJ_ROFFSET::ENERGYBAL   - m_rankOffset;
       globalIndex row_next = stack.offsetNext + WJ_ROFFSET::ENERGYBAL   - m_rankOffset;
 
-      if( !m_isProducer )
-      {
-        if( row_next >= 0 && row_next <  m_localMatrix.numRows() )
-        {
-          if( m_globalWellElementIndex[stack.iwelemNext] == 0 )
-          {
-            for( integer i=0; i<CP_Deriv::nDer; i++ )
-              stack.localEnergyFluxJacobian[TAG::NEXT][i] = 0.0;
-            stack.localEnergyFluxJacobian_dQ[TAG::NEXT][0] =0;
-            stack.localEnergyFlux[TAG::NEXT] =0;
-          }
-
-        }
-      }
       // Setup Jacobian global row indicies
       // equations for COMPONENT  + ENERGY balances
       globalIndex eqnRowIndices[2]{};
@@ -890,6 +951,11 @@ public:
       // Note this updates diag and offdiag
       for( integer i = 0; i < 2; ++i )
       {
+        // Top injector segment enforces the Dirichlet BC T_top - T_inj = 0 on its ENERGYBAL row.
+        if( i == TAG::NEXT && !m_isProducer && m_globalWellElementIndex[stack.iwelemNext] == 0 )
+        {
+          continue;
+        }
         if( eqnRowIndices[i] >= 0 && eqnRowIndices[i] < m_localMatrix.numRows() )
         {
           m_localMatrix.template addToRow< parallelDeviceAtomic >( eqnRowIndices[i],
@@ -1054,6 +1120,11 @@ public:
     GEOS_MARK_FUNCTION;
     forAll< POLICY >( numElements, [=] GEOS_HOST_DEVICE ( localIndex const ie )
     {
+      if( kernelComponent.skipElement( ie ) )
+      {
+        return;
+      }
+
       typename KERNEL_TYPE::StackVariables stack( 1 );
 
       kernelComponent.setup( ie, stack );

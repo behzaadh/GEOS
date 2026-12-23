@@ -235,11 +235,44 @@ public:
                             DomainPartition & domain );
 
   /**
+   * @brief Compute the next time-step size from convergence/state-change heuristics without clamping to
+   *        solver schedule times (e.g. well table coordinates). Solvers with a schedule override this to
+   *        return the unscheduled recommendation; the default delegates to setNextDt().
+   * @param[in] currentTime the current time
+   * @param[in] currentDt the current time step size
+   * @param[in] domain the domain object
+   * @return the prescribed time step size before schedule clamping
+   */
+  virtual real64 setNextDtWithoutSchedule( real64 const & currentTime,
+                                           real64 const & currentDt,
+                                           DomainPartition & domain )
+  {
+    return setNextDt( currentTime, currentDt, domain );
+  }
+
+  /**
    * @brief function to set the next time step size based on convergence
    * @param[in] currentDt the current time step size
    * @return the prescribed time step size
    */
   virtual real64 setNextDtBasedOnIterNumber( real64 const & currentDt );
+
+  /**
+   * @brief Limit a time-step size so that the step does not jump over a time prescribed by the solver
+   *        itself (e.g. a well schedule/table coordinate). Unlike setNextDt, this function does not apply
+   *        any growth/reduction heuristics: it only shortens @p dt if needed.
+   * @param[in] currentTime the time at the beginning of the step
+   * @param[in] dt the candidate time-step size
+   * @param[in] domain the domain object
+   * @return the (possibly shortened) time-step size
+   */
+  virtual real64 limitDtBySchedule( real64 const & currentTime,
+                                    real64 const & dt,
+                                    DomainPartition & domain )
+  {
+    GEOS_UNUSED_VAR( currentTime, domain );
+    return dt;
+  }
 
   /**
    * @brief function to set the next dt based on state change
@@ -754,6 +787,9 @@ public:
 
     /// @return string for the numTimestepsSinceLastDtCut wrapper
     static constexpr char const * numTimestepsSinceLastDtCutString() { return "numTimestepsSinceLastDtCut"; }
+
+    /// @return string for the dtBeforeScheduleLimit wrapper
+    static constexpr char const * dtBeforeScheduleLimitString() { return "dtBeforeScheduleLimit"; }
   };
 
   /**
@@ -1140,6 +1176,9 @@ protected:
 
   /// timestep of the next cycle
   real64 m_nextDt;
+
+  /// time-step size to resume after the next step, which was shortened to land on a schedule time (-1 if none)
+  real64 m_dtBeforeScheduleLimit;
 
   /// behavior in case of linear solver failure
   integer m_allowNonConvergedLinearSolverSolution;

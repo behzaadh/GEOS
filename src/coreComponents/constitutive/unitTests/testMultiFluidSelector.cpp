@@ -21,182 +21,203 @@ using namespace geos;
 using namespace geos::testing;
 using namespace geos::constitutive;
 
-template< typename FluidType >
+template <typename FluidType>
 class MultiFluidSelectorTest : public ::testing::Test
 {
 public:
-  MultiFluidSelectorTest():
-    m_node(),
-    m_parent( "parent", m_node )
+  MultiFluidSelectorTest() : m_node(),
+                             m_parent("parent", m_node)
   {
-    m_model = &m_parent.registerGroup< FluidType >( "fluid" );
+    m_model = &m_parent.registerGroup<FluidType>("fluid");
   }
   ~MultiFluidSelectorTest() override = default;
 
-  MultiFluidBase & getFluid() const { return *m_model; }
+  MultiFluidBase &getFluid() const { return *m_model; }
 
 protected:
   conduit::Node m_node;
   dataRepository::Group m_parent;
-  FluidType * m_model{};
+  FluidType *m_model{};
 };
 
-using MultiFluidSelectorTestBlackOilFluid = MultiFluidSelectorTest< BlackOilFluid >;
-using MultiFluidSelectorTestDeadOilFluid = MultiFluidSelectorTest< DeadOilFluid >;
-using MultiFluidSelectorTestCO2BrinePhillipsThermalFluid = MultiFluidSelectorTest< CO2BrinePhillipsThermalFluid >;
-using MultiFluidSelectorTestCompositionalTwoPhaseConstantViscosity = MultiFluidSelectorTest< CompositionalTwoPhaseConstantViscosity >;
+using MultiFluidSelectorTestBlackOilFluid = MultiFluidSelectorTest<BlackOilFluid>;
+using MultiFluidSelectorTestDeadOilFluid = MultiFluidSelectorTest<DeadOilFluid>;
+using MultiFluidSelectorTestCO2BrinePhillipsThermalFluid = MultiFluidSelectorTest<CO2BrinePhillipsThermalFluid>;
+using MultiFluidSelectorTestCompositionalTwoPhaseConstantViscosity = MultiFluidSelectorTest<CompositionalTwoPhaseConstantViscosity>;
+using MultiFluidSelectorTestCompositionalTwoPhaseKValueThermalFluidLohrenzBrayClark =
+    MultiFluidSelectorTest<CompositionalTwoPhaseKValueThermalFluidLohrenzBrayClark>;
+using MultiFluidSelectorTestCompositionalThreePhaseKValueThermalFluidLohrenzBrayClark =
+    MultiFluidSelectorTest<CompositionalThreePhaseKValueThermalFluidLohrenzBrayClark>;
 
-TEST_F( MultiFluidSelectorTestBlackOilFluid, testValidComponents )
+TEST_F(MultiFluidSelectorTestBlackOilFluid, testValidComponents)
 {
   bool isExecuted = false;
-  constitutiveComponentUpdatePassThru( getFluid(), 3, [&]( auto &, auto NC )
-  {
+  constitutiveComponentUpdatePassThru(getFluid(), 3, [&](auto &, auto NC)
+                                      {
     EXPECT_EQ( NC(), 3 );
-    isExecuted = true;
-  } );
-  EXPECT_TRUE( isExecuted );
+    isExecuted = true; });
+  EXPECT_TRUE(isExecuted);
 }
 
-TEST_F( MultiFluidSelectorTestBlackOilFluid, testInvalidComponents )
+TEST_F(MultiFluidSelectorTestBlackOilFluid, testInvalidComponents)
 {
-  for( integer components : { 2, 4 } )
+  for (integer components : {2, 4})
   {
-    EXPECT_THROW( constitutiveComponentUpdatePassThru( getFluid(), components, []( auto &, auto )
-    {
-      FAIL(); // Black-oil fluids require exactly three components
-    } ), InputError );
+    EXPECT_THROW(constitutiveComponentUpdatePassThru(getFluid(), components, [](auto &, auto)
+                                                     {
+                                                       FAIL(); // Black-oil fluids require exactly three components
+                                                     }),
+                 InputError);
   }
 }
 
-TEST_F( MultiFluidSelectorTestDeadOilFluid, testValidComponents )
+TEST_F(MultiFluidSelectorTestDeadOilFluid, testValidComponents)
 {
   bool isExecuted = false;
-  constitutiveComponentUpdatePassThru( getFluid(), 2, [&]( auto &, auto NC )
-  {
+  constitutiveComponentUpdatePassThru(getFluid(), 2, [&](auto &, auto NC)
+                                      {
     integer constexpr numComps = NC();
     EXPECT_EQ( numComps, 2 );
-    isExecuted = true;
-  } );
-  EXPECT_TRUE( isExecuted );
+    isExecuted = true; });
+  EXPECT_TRUE(isExecuted);
 
   isExecuted = false;
-  constitutiveComponentUpdatePassThru( getFluid(), 3, [&]( auto &, auto NC )
-  {
+  constitutiveComponentUpdatePassThru(getFluid(), 3, [&](auto &, auto NC)
+                                      {
     integer constexpr numComps = NC();
     EXPECT_EQ( numComps, 3 );
-    isExecuted = true;
-  } );
-  EXPECT_TRUE( isExecuted );
+    isExecuted = true; });
+  EXPECT_TRUE(isExecuted);
 }
 
-TEST_F( MultiFluidSelectorTestDeadOilFluid, testInvalidComponents )
+TEST_F(MultiFluidSelectorTestDeadOilFluid, testInvalidComponents)
 {
-  EXPECT_THROW( constitutiveComponentUpdatePassThru( getFluid(), 1, []( auto &, auto )
-  {
-    FAIL(); // Shouldn't be called
-  } ), InputError );
+  EXPECT_THROW(constitutiveComponentUpdatePassThru(getFluid(), 1, [](auto &, auto)
+                                                   {
+                                                     FAIL(); // Shouldn't be called
+                                                   }),
+               InputError);
 
-  EXPECT_THROW( constitutiveComponentUpdatePassThru( getFluid(), 4, []( auto &, auto )
-  {
-    FAIL(); // Shouldn't be called
-  } ), InputError );
+  EXPECT_THROW(constitutiveComponentUpdatePassThru(getFluid(), 4, [](auto &, auto)
+                                                   {
+                                                     FAIL(); // Shouldn't be called
+                                                   }),
+               InputError);
 }
 
-TEST_F( MultiFluidSelectorTestDeadOilFluid, testThermal )
+TEST_F(MultiFluidSelectorTestDeadOilFluid, testThermal)
 {
-  EXPECT_THROW( constitutiveComponentUpdatePassThru< true >( getFluid(), 2, []( auto &, auto )
-  {
-    FAIL(); // Shouldn't be called
-  } ), InputError );
+  EXPECT_THROW(constitutiveComponentUpdatePassThru<true>(getFluid(), 2, [](auto &, auto)
+                                                         {
+                                                           FAIL(); // Shouldn't be called
+                                                         }),
+               InputError);
 }
 
-TEST_F( MultiFluidSelectorTestCO2BrinePhillipsThermalFluid, testValidComponents )
+TEST_F(MultiFluidSelectorTestCO2BrinePhillipsThermalFluid, testValidComponents)
 {
   bool isExecuted = false;
-  constitutiveComponentUpdatePassThru( getFluid(), 2, [&]( auto &, auto NC )
-  {
+  constitutiveComponentUpdatePassThru(getFluid(), 2, [&](auto &, auto NC)
+                                      {
     integer constexpr numComps = NC();
     EXPECT_EQ( numComps, 2 );
-    isExecuted = true;
-  } );
-  EXPECT_TRUE( isExecuted );
+    isExecuted = true; });
+  EXPECT_TRUE(isExecuted);
 }
 
-TEST_F( MultiFluidSelectorTestCO2BrinePhillipsThermalFluid, testInvalidComponents )
+TEST_F(MultiFluidSelectorTestCO2BrinePhillipsThermalFluid, testInvalidComponents)
 {
-  EXPECT_THROW( constitutiveComponentUpdatePassThru( getFluid(), 1, []( auto &, auto )
-  {
-    FAIL(); // Shouldn't be called
-  } ), InputError );
+  EXPECT_THROW(constitutiveComponentUpdatePassThru(getFluid(), 1, [](auto &, auto)
+                                                   {
+                                                     FAIL(); // Shouldn't be called
+                                                   }),
+               InputError);
 
-  EXPECT_THROW( constitutiveComponentUpdatePassThru( getFluid(), 3, []( auto &, auto )
-  {
-    FAIL(); // Shouldn't be called
-  } ), InputError );
+  EXPECT_THROW(constitutiveComponentUpdatePassThru(getFluid(), 3, [](auto &, auto)
+                                                   {
+                                                     FAIL(); // Shouldn't be called
+                                                   }),
+               InputError);
 }
 
-TEST_F( MultiFluidSelectorTestCO2BrinePhillipsThermalFluid, testThermal )
+TEST_F(MultiFluidSelectorTestCO2BrinePhillipsThermalFluid, testThermal)
 {
   bool isExecuted = false;
-  constitutiveComponentUpdatePassThru< true >( getFluid(), 2, [&]( auto &, auto )
-  {
-    isExecuted = true;
-  } );
-  EXPECT_TRUE( isExecuted );
+  constitutiveComponentUpdatePassThru<true>(getFluid(), 2, [&](auto &, auto)
+                                            { isExecuted = true; });
+  EXPECT_TRUE(isExecuted);
 }
 
-TEST_F( MultiFluidSelectorTestCompositionalTwoPhaseConstantViscosity, testValidComponents )
+TEST_F(MultiFluidSelectorTestCompositionalTwoPhaseConstantViscosity, testValidComponents)
 {
-  for( integer nc = 2; nc <= GEOS_MAX_FLUID_COMPONENTS; nc++ )
+  for (integer nc = 2; nc <= GEOS_MAX_FLUID_COMPONENTS; nc++)
   {
     bool isExecuted = false;
-    constitutiveComponentUpdatePassThru( getFluid(), nc, [&]( auto &, auto NC )
-    {
+    constitutiveComponentUpdatePassThru(getFluid(), nc, [&](auto &, auto NC)
+                                        {
       integer constexpr numComps = NC();
       static_assert( numComps <= GEOS_MAX_FLUID_COMPONENTS, "Disabled components must not be instantiated" );
       EXPECT_EQ( numComps, nc );
-      isExecuted = true;
-    } );
-    EXPECT_TRUE( isExecuted );
+      isExecuted = true; });
+    EXPECT_TRUE(isExecuted);
   }
 }
 
-TEST_F( MultiFluidSelectorTestCompositionalTwoPhaseConstantViscosity, testInvalidComponents )
+TEST_F(MultiFluidSelectorTestCompositionalTwoPhaseConstantViscosity, testInvalidComponents)
 {
-  EXPECT_THROW( constitutiveComponentUpdatePassThru( getFluid(), 1, []( auto &, auto )
-  {
-    FAIL(); // Shouldn't be called
-  } ), InputError );
+  EXPECT_THROW(constitutiveComponentUpdatePassThru(getFluid(), 1, [](auto &, auto)
+                                                   {
+                                                     FAIL(); // Shouldn't be called
+                                                   }),
+               InputError);
 
-  EXPECT_THROW( constitutiveComponentUpdatePassThru( getFluid(), GEOS_MAX_FLUID_COMPONENTS + 1, []( auto &, auto )
-  {
-    FAIL(); // Shouldn't be called
-  } ), InputError );
+  EXPECT_THROW(constitutiveComponentUpdatePassThru(getFluid(), GEOS_MAX_FLUID_COMPONENTS + 1, [](auto &, auto)
+                                                   {
+                                                     FAIL(); // Shouldn't be called
+                                                   }),
+               InputError);
 }
 
-TEST_F( MultiFluidSelectorTestCompositionalTwoPhaseConstantViscosity, testThermal )
+TEST_F(MultiFluidSelectorTestCompositionalTwoPhaseConstantViscosity, testThermal)
 {
-  EXPECT_THROW( constitutiveComponentUpdatePassThru< true >( getFluid(), 2, [&]( auto &, auto )
-  {
-    FAIL(); // Shouldn't be called
-  } ), InputError );
+  EXPECT_THROW(constitutiveComponentUpdatePassThru<true>(getFluid(), 2, [&](auto &, auto)
+                                                         {
+                                                           FAIL(); // Shouldn't be called
+                                                         }),
+               InputError);
 }
 
-TEST_F( MultiFluidSelectorTestCompositionalTwoPhaseConstantViscosity, testFluidStorageLimitDiagnostic )
+TEST_F(MultiFluidSelectorTestCompositionalTwoPhaseConstantViscosity, testFluidStorageLimitDiagnostic)
 {
-  integer const requested = std::max( 15, MultiFluidBase::MAX_NUM_COMPONENTS + 1 );
-  getFluid().getReference< string_array >( MultiFluidBase::viewKeyStruct::componentNamesString() ).resize( requested );
+  integer const requested = std::max(15, MultiFluidBase::MAX_NUM_COMPONENTS + 1);
+  getFluid().getReference<string_array>(MultiFluidBase::viewKeyStruct::componentNamesString()).resize(requested);
 
   try
   {
     getFluid().postInputInitializationRecursive();
     FAIL() << "An oversized fluid model must be rejected during input initialization";
   }
-  catch( InputError const & error )
+  catch (InputError const &error)
   {
     string const message = error.what();
-    EXPECT_NE( message.find( GEOS_FMT( "requires {} components", requested ) ), string::npos );
-    EXPECT_NE( message.find( GEOS_FMT( "storage capacity of {}", MultiFluidBase::MAX_NUM_COMPONENTS ) ), string::npos );
-    EXPECT_NE( message.find( GEOS_FMT( "GEOS_MAX_FLUID_COMPONENTS={}", GEOS_MAX_FLUID_COMPONENTS ) ), string::npos );
+    EXPECT_NE(message.find(GEOS_FMT("requires {} components", requested)), string::npos);
+    EXPECT_NE(message.find(GEOS_FMT("storage capacity of {}", MultiFluidBase::MAX_NUM_COMPONENTS)), string::npos);
+    EXPECT_NE(message.find(GEOS_FMT("GEOS_MAX_FLUID_COMPONENTS={}", GEOS_MAX_FLUID_COMPONENTS)), string::npos);
   }
+}
+
+TEST_F(MultiFluidSelectorTestCompositionalTwoPhaseKValueThermalFluidLohrenzBrayClark, testThermal)
+{
+  bool isExecuted = false;
+  constitutiveComponentUpdatePassThru<true>(getFluid(), 3, [&](auto &, auto)
+                                            { isExecuted = true; });
+  EXPECT_TRUE(isExecuted);
+}
+
+TEST_F(MultiFluidSelectorTestCompositionalThreePhaseKValueThermalFluidLohrenzBrayClark, testThermal)
+{
+  bool isExecuted = false;
+  constitutiveComponentUpdatePassThru<true>(getFluid(), 4, [&](auto &, auto)
+                                            { isExecuted = true; });
+  EXPECT_TRUE(isExecuted);
 }

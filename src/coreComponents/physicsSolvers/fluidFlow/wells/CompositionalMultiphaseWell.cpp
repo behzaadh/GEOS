@@ -166,8 +166,8 @@ CompositionalMultiphaseWell::CompositionalMultiphaseWell( const string & name,
   this->registerWrapper( viewKeyStruct::maxRelativeTempChangeString(), &m_maxRelativeTempChange ).
     setSizedFromParent( 0 ).
     setInputFlag( InputFlags::OPTIONAL ).
-    setApplyDefaultValue( 1.0 ).
-    setDescription( "Maximum (relative) change in temperature between two Newton iterations  " );
+    setApplyDefaultValue( 0.5 ).
+    setDescription( "Maximum (relative) change in temperature between two Newton iterations" );
 
   this->registerWrapper( viewKeyStruct::allowLocalCompDensChoppingString(), &m_allowCompDensChopping ).
     setSizedFromParent( 0 ).
@@ -323,7 +323,16 @@ void CompositionalMultiphaseWell::registerWellDataOnMesh( WellElementSubRegion &
     makeDirsForPath( m_ratesOutputDir );
     GEOS_LOG( GEOS_FMT( "{}: Rates CSV generated at {}", getName(), fileName ) );
     std::ofstream outputFile( fileName );
-    outputFile << "Time [s],dt[s],BHP [Pa],Total rate [" << massUnit << "/s],Total " << conditionKey << " volumetric rate [" << unitKey << "m3/s]";
+    // format: time,dt,bhp,[bht,]total_rate,total_vol_rate,phase0_vol_rate,...
+    // BHT is written for thermal wells, and for injectors of a thermal reservoir with isothermal wells
+    // (in which case it is the prescribed injection temperature)
+    bool const writeBHT = isThermal() || ( isInjector() && fluid.isThermal() );
+    outputFile << "Time [s],dt[s],BHP [Pa]";
+    if( writeBHT )
+    {
+      outputFile << ",BHT [K]";
+    }
+    outputFile << ",Total rate [" << massUnit << "/s],Total " << conditionKey << " volumetric rate [" << unitKey << "m3/s]";
     for( integer ip = 0; ip < numPhase; ++ip )
     {
       outputFile << ",Phase" << ip << " " << conditionKey << " volumetric rate [" << unitKey << "m3/s]";
@@ -335,7 +344,6 @@ void CompositionalMultiphaseWell::registerWellDataOnMesh( WellElementSubRegion &
     outputFile << std::endl;
     outputFile.close();
   }
-
 
 }
 
@@ -986,7 +994,10 @@ void CompositionalMultiphaseWell::updateTotalMassDensity( WellElementSubRegion &
 
   string const & fluidName = subRegion.getReference< string >( viewKeyStruct::fluidNamesString() );
   MultiFluidBase & fluid = subRegion.getConstitutiveModel< MultiFluidBase >( fluidName );
-  fluid.isThermal() ?
+  // Fill dT whenever the fluid carries enthalpy, including an isothermal well whose injection
+  // temperature is prescribed. Well Jacobian assembly still follows WellManager isThermal and
+  // does not treat that derivative as an unknown.
+  ( isThermal() || fluid.isThermal() ) ?
   thermalCompositionalMultiphaseWellKernels::
     TotalMassDensityKernelFactory::
     createAndLaunch< parallelDevicePolicy<> >( m_numComponents,
@@ -1025,6 +1036,26 @@ real64 CompositionalMultiphaseWell::updateSubRegionState( real64 const time_n,
 
     // update properties
     updateGlobalComponentFraction( subRegion );
+
+    // Isothermal injector: keep the prescribed injectionTemperature as a fixed parameter so
+    // well fluid enthalpy (and thus reservoir energy perforation flux) stays at the injection
+    // condition. The well has no temperature unknown when isThermal()==0.
+    //
+    // updateWellState() and resetStateToBeginningOfStep() call this function with time_n = -1 (no time
+    // available). The injection temperature table must NOT be evaluated at t = -1 (it would return its first
+    // value), otherwise the well temperature seen by the Newton iterations differs from the one set at the
+    // beginning of the time step (evaluated at time_n), which creates an artificial residual (huge for small
+    // dt) and a bad first Newton update at the start of every time step. Use the time of the current step.
+    if( time_n >= 0.0 )
+    {
+      m_currentStateTime = time_n;
+    }
+    if( !isThermal() && isInjector() && m_currentStateTime >= 0.0 )
+    {
+      real64 const injTemp = getInjectionTemperature( m_currentStateTime );
+      arrayView1d< real64 > const wellElemTemp = subRegion.getField< well::temperature >();
+      wellElemTemp.setValues< parallelDevicePolicy<> >( injTemp );
+    }
 
     // update densities, phase fractions, phase volume fractions
 
@@ -1162,7 +1193,7 @@ void CompositionalMultiphaseWell::initializeWell( DomainPartition & domain, Grou
               numPhase,
               *this,
               refWellElemGravCoef,
-              0.0,     // initialization done at t = 0
+              isThermal() ? time_n : 0.0,     // initialization done at t = 0 for isothermal wells
               resCompFlowAccessors.get( flow::pressure{} ),
               resCompFlowAccessors.get( flow::temperature{} ),
               resCompFlowAccessors.get( flow::globalCompDensity{} ),
@@ -1211,14 +1242,84 @@ void CompositionalMultiphaseWell::initializeWell( DomainPartition & domain, Grou
 
     // 6) Estimate the well rates
     // TODO: initialize rates using perforation rates
-    compositionalMultiphaseWellKernels::
-      RateInitializationKernel::
-      launch( subRegion.size(),
-              *this,
-              time_n,       // initialization done at time_n
-              wellElemPhaseDens,
-              wellElemTotalDens,
-              connRate );
+    if( isThermal() && useSurfaceConditions() )
+    {
+      WellConstraintBase const * const constraint = getCurrentConstraint();
+      ConstraintTypeId const controlType = constraint->getControl();
+      real64 initConnRate = 0.0;
+      if( subRegion.isLocallyOwned() )
+      {
+        localIndex const iwelemRef = subRegion.getTopWellElementIndex();
+        constitutive::MultiFluidBase const & fluidSeparator = getMultiFluidSeparator();
+        arrayView2d< real64 const, constitutive::multifluid::USD_FLUID > const sepTotalDensView = fluidSeparator.totalDensity();
+        arrayView3d< real64 const, constitutive::multifluid::USD_PHASE > const sepPhaseDensView = fluidSeparator.phaseDensity();
+        arrayView3d< real64 const, constitutive::multifluid::USD_PHASE > const sepPhaseFracView = fluidSeparator.phaseFraction();
+        integer const targetPhaseIndex = getConstraintPhaseIndex();
+        real64 sepTotalDens = 0.0;
+        real64 sepPhaseDens = 0.0;
+        real64 sepPhaseFrac = 0.0;
+        forAll< serialPolicy >( 1, [=, &sepTotalDens, &sepPhaseDens, &sepPhaseFrac] ( localIndex const )
+        {
+          sepTotalDens = sepTotalDensView[iwelemRef][0];
+          if( targetPhaseIndex >= 0 )
+          {
+            sepPhaseDens = sepPhaseDensView[iwelemRef][0][targetPhaseIndex];
+            sepPhaseFrac = sepPhaseFracView[iwelemRef][0][targetPhaseIndex];
+          }
+        } );
+
+        real64 const constraintVal = constraint->getConstraintValue( time_n );
+        if( controlType == ConstraintTypeId::TOTALVOLRATE )
+        {
+          initConnRate = constraintVal * sepTotalDens;
+        }
+        else if( controlType == ConstraintTypeId::PHASEVOLRATE )
+        {
+          if( sepPhaseFrac > 0.0 && sepPhaseDens > 0.0 )
+          {
+            initConnRate = constraintVal * sepPhaseDens / sepPhaseFrac;
+          }
+          else
+          {
+            initConnRate = constraintVal * sepTotalDens;
+          }
+        }
+        else if( controlType == ConstraintTypeId::MASSRATE )
+        {
+          initConnRate = constraintVal;
+        }
+        else if( controlType == ConstraintTypeId::BHP )
+        {
+          auto const rateConstraints = getRateConstraints();
+          if( !rateConstraints.empty() )
+          {
+            real64 const rateVal = rateConstraints.front()->getConstraintValue( time_n );
+            real64 const refDens = ( targetPhaseIndex >= 0 && sepPhaseDens > 0.0 ) ? sepPhaseDens : sepTotalDens;
+            initConnRate = isProducer()
+                         ? LvArray::math::max( 0.1 * rateVal * refDens, -1e3 )
+                         : LvArray::math::min( 0.1 * rateVal * refDens, 1e3 );
+          }
+        }
+      }
+      integer const topRank =
+        subRegion.getReference< integer >( WellElementSubRegion::viewKeyStruct::topRankString() );
+      MpiWrapper::broadcast( initConnRate, topRank );
+      forAll< parallelDevicePolicy<> >( subRegion.size(), [=] GEOS_HOST_DEVICE ( localIndex const iwelem )
+      {
+        connRate[iwelem] = initConnRate;
+      } );
+    }
+    else
+    {
+      compositionalMultiphaseWellKernels::
+        RateInitializationKernel::
+        launch( subRegion.size(),
+                *this,
+                time_n,       // initialization done at time_n
+                wellElemPhaseDens,
+                wellElemTotalDens,
+                connRate );
+    }
 
     updateVolRatesForConstraint( subRegion );
     //  Since this is a well manager class the rates need to be pushed into the WellControls class, which represnets the well
@@ -1360,13 +1461,14 @@ void CompositionalMultiphaseWell::assembleWellAccumulationTerms( real64 const & 
   {
     if( isThermal() )
     {
-
+      real64 const injectionTemperature = isProducer() ? 0.0 : getInjectionTemperature( time );
       thermalCompositionalMultiphaseWellKernels::
         ElementBasedAssemblyKernelFactory::
         createAndLaunch< parallelDevicePolicy<> >( numComponents,
                                                    numPhases,
                                                    thermalEffectsEnabled(),
                                                    isProducer(),
+                                                   injectionTemperature,
                                                    dofManager.rankOffset(),
                                                    kernelFlags,
                                                    wellDofKey,
@@ -1649,6 +1751,61 @@ CompositionalMultiphaseWell::scalingForLocalSystemSolution( WellElementSubRegion
   minCompDensScalingFactor = std::min( minCompDensScalingFactor, subRegionData.localMinCompDensScalingFactor );
   minTempScalingFactor = std::min( minTempScalingFactor, subRegionData.localMinTempScalingFactor );
 
+  // For open thermal wells, prevent a large negative Newton temperature update from
+  // overshooting below 273.15 K (which m_maxRelativeTempChange = 0.5 allows for T < 546 K),
+  // and prevent a large negative total component density update from landing on zero
+  // (which default m_maxCompFracChange = 1.0 allows for single-component segments).
+  if( m_isThermal && isWellOpen() )
+  {
+    arrayView1d< globalIndex const > const dofNumber = subRegion.getReference< array1d< globalIndex > >( wellDofKey );
+    arrayView1d< integer const > const ghostRank = subRegion.ghostRank();
+    arrayView1d< integer const > const elemStatus = subRegion.getLocalWellElementStatus();
+    globalIndex const rankOffset = dofManager.rankOffset();
+    integer const numComp = m_numComponents;
+    real64 constexpr minTemp = constants::zeroDegreesCelsiusInKelvin;
+    RAJA::ReduceMin< parallelDeviceReduce, real64 > minSafeTempScale( 1.0 );
+    RAJA::ReduceMin< parallelDeviceReduce, real64 > minSafeCompScale( 1.0 );
+    forAll< parallelDevicePolicy<> >( subRegion.size(), [=] GEOS_HOST_DEVICE ( localIndex const ei )
+    {
+      if( ghostRank[ei] >= 0 || elemStatus[ei] == WellElementSubRegion::WellElemStatus::CLOSED )
+      {
+        return;
+      }
+      localIndex const localRow = dofNumber[ei] - rankOffset;
+      real64 const dTemp = localSolution[localRow + temperatureOffset];
+      real64 const margin = temperature[ei] - minTemp;
+      if( dTemp < 0.0 && margin > 0.0 )
+      {
+        real64 const maxDrop = 0.5 * margin;
+        if( -dTemp > maxDrop )
+        {
+          real64 const safeScale = maxDrop / ( -dTemp );
+          temperatureScalingFactor[ei] = LvArray::math::min( temperatureScalingFactor[ei], safeScale );
+          minSafeTempScale.min( safeScale );
+        }
+      }
+
+      real64 prevTotalDens = 0.0;
+      real64 dTotalDens = 0.0;
+      for( integer ic = 0; ic < numComp; ++ic )
+      {
+        prevTotalDens += compDens[ei][ic];
+        dTotalDens += localSolution[localRow + ic + 1];
+      }
+      if( prevTotalDens > 0.0 && dTotalDens < -0.5 * prevTotalDens )
+      {
+        real64 const safeCompScale = ( 0.5 * prevTotalDens ) / ( -dTotalDens );
+        compDensScalingFactor[ei] = LvArray::math::min( compDensScalingFactor[ei], safeCompScale );
+        minSafeCompScale.min( safeCompScale );
+      }
+    } );
+    real64 const safeTempScale = minSafeTempScale.get();
+    real64 const safeCompScale = minSafeCompScale.get();
+    minTempScalingFactor = std::min( minTempScalingFactor, safeTempScale );
+    minCompDensScalingFactor = std::min( minCompDensScalingFactor, safeCompScale );
+    scalingFactor = std::min( scalingFactor, std::min( safeTempScale, safeCompScale ) );
+  }
+
   scalingFactor = MpiWrapper::min( scalingFactor );
   maxDeltaPres  = MpiWrapper::max( maxDeltaPres );
   maxDeltaCompDens = MpiWrapper::max( maxDeltaCompDens );
@@ -1785,25 +1942,87 @@ CompositionalMultiphaseWell::checkWellSystemSolution( WellElementSubRegion & sub
     if( m_isThermal )
     {
       using Kernel = thermalCompositionalMultiphaseBaseKernels::SolutionCheckKernelFactory;
-      return Kernel::createAndLaunch< parallelDevicePolicy<> >( m_allowCompDensChopping,
-                                                                allowNegativePressure,
-                                                                scalingType,
-                                                                scalingFactor,
-                                                                pressure,
-                                                                temperature,
-                                                                compDens,
-                                                                pressureScalingFactor,
-                                                                temperatureScalingFactor,
-                                                                compDensScalingFactor,
-                                                                dofManager.rankOffset(),
-                                                                m_numComponents,
-                                                                wellDofKey,
-                                                                subRegion,
-                                                                localSolution,
-                                                                negPresCollector,
-                                                                negDensCollector,
-                                                                negTotalDensCollector,
-                                                                temperatureOffset );
+      auto const result = Kernel::createAndLaunch< parallelDevicePolicy<> >( m_allowCompDensChopping,
+                                                                             allowNegativePressure,
+                                                                             scalingType,
+                                                                             scalingFactor,
+                                                                             pressure,
+                                                                             temperature,
+                                                                             compDens,
+                                                                             pressureScalingFactor,
+                                                                             temperatureScalingFactor,
+                                                                             compDensScalingFactor,
+                                                                             dofManager.rankOffset(),
+                                                                             m_numComponents,
+                                                                             wellDofKey,
+                                                                             subRegion,
+                                                                             localSolution,
+                                                                             negPresCollector,
+                                                                             negDensCollector,
+                                                                             negTotalDensCollector,
+                                                                             temperatureOffset );
+
+      // For open thermal well elements, reject steps whose scaled update produces
+      // non-positive pressure, zero/non-finite total component density (after chopping),
+      // below-freezing temperature, or an excessive temperature jump (e.g. when
+      // m_minScalingFactor clamps away a tiny temperature scaling factor).
+      if( isWellOpen() )
+      {
+        arrayView1d< globalIndex const > const dofNumber = subRegion.getReference< array1d< globalIndex > >( wellDofKey );
+        arrayView1d< integer const > const ghostRank = subRegion.ghostRank();
+        arrayView1d< integer const > const elemStatus = subRegion.getLocalWellElementStatus();
+        globalIndex const rankOffset = dofManager.rankOffset();
+        integer const numComp = m_numComponents;
+        real64 const maxRelTempChange = m_maxRelativeTempChange;
+        real64 const maxAbsTempChange = m_maxAbsoluteTempChange;
+        real64 constexpr minTemp = constants::zeroDegreesCelsiusInKelvin;
+        real64 constexpr maxFinite = LvArray::NumericLimits< real64 >::max;
+        RAJA::ReduceMin< parallelDeviceReduce, integer > thermalCheck( 1 );
+        forAll< parallelDevicePolicy<> >( subRegion.size(), [=] GEOS_HOST_DEVICE ( localIndex const ei )
+        {
+          if( ghostRank[ei] >= 0 || elemStatus[ei] == WellElementSubRegion::WellElemStatus::CLOSED )
+          {
+            return;
+          }
+          localIndex const localRow = dofNumber[ei] - rankOffset;
+          real64 const newPres = pressure[ei] + scalingFactor * localSolution[localRow];
+          real64 const dTemp = scalingFactor * localSolution[localRow + temperatureOffset];
+          real64 const newTemp = temperature[ei] + dTemp;
+
+          bool valid = ( newPres > 0.0 ) && ( newPres < maxFinite ) &&
+                       ( newTemp >= minTemp ) && ( newTemp < maxFinite );
+          if( maxRelTempChange > 0.0 && temperature[ei] > 0.0 )
+          {
+            valid = valid && ( LvArray::math::abs( dTemp ) <= ( 1.0 + 1e-12 ) * maxRelTempChange * temperature[ei] );
+          }
+          if( maxAbsTempChange > 0.0 )
+          {
+            valid = valid && ( LvArray::math::abs( dTemp ) <= ( 1.0 + 1e-12 ) * maxAbsTempChange );
+          }
+
+          real64 newTotalDens = 0.0;
+          for( integer ic = 0; ic < numComp; ++ic )
+          {
+            real64 const newDens = compDens[ei][ic] + scalingFactor * localSolution[localRow + ic + 1];
+            if( !( LvArray::math::abs( newDens ) < maxFinite ) )
+            {
+              valid = false;
+            }
+            newTotalDens += LvArray::math::max( newDens, 0.0 );
+          }
+          if( !( newTotalDens > 0.0 ) || !( newTotalDens < maxFinite ) )
+          {
+            valid = false;
+          }
+
+          if( !valid )
+          {
+            thermalCheck.min( 0 );
+          }
+        } );
+        localCheck = std::min( localCheck, thermalCheck.get() );
+      }
+      return result;
     }
     else
     {
@@ -2016,12 +2235,12 @@ CompositionalMultiphaseWell::applyWellSystemSolution( DofManager const & dofMana
   if( isThermal() )
   {
     DofManager::CompMask temperatureMask( m_numDofPerWellElement, numFluidComponents()+2, numFluidComponents()+3 );
+
     dofManager.addVectorToField( localSolution,
                                  wellElementDofName(),
                                  fields::well::temperature::key(),
                                  scalingFactor,
                                  temperatureMask );
-
   }
 
   // if component density chopping is allowed, some component densities may be negative after the update
@@ -2153,9 +2372,11 @@ void CompositionalMultiphaseWell::assembleWellConstraintTerms( real64 const & ti
       {
         // found limiting constraint
         constitutive::MultiFluidBase & fluidSeparator =   getMultiFluidSeparator();
-        integer isThermal = fluidSeparator.isThermal();
+        // Separator fluid may be thermal (enthalpy at a fixed injection temperature) while the
+        // well itself has no temperature unknown. The constraint Jacobian must match well DOFs.
+        integer const wellIsThermal = isThermal();
         integer const numComp = fluidSeparator.numFluidComponents();
-        geos::internal::kernelLaunchSelectorCompThermSwitch( numComp, isThermal, [&] ( auto NC, auto ISTHERMAL )
+        geos::internal::kernelLaunchSelectorCompThermSwitch( numComp, wellIsThermal, [&] ( auto NC, auto ISTHERMAL )
         {
           integer constexpr NUM_COMP = NC();
           integer constexpr IS_THERMAL = ISTHERMAL();
@@ -2182,9 +2403,9 @@ void CompositionalMultiphaseWell::assembleWellConstraintTerms( real64 const & ti
       {
         // found limiting constraint
         constitutive::MultiFluidBase & fluidSeparator =   getMultiFluidSeparator();
-        integer isThermal = fluidSeparator.isThermal();
+        integer const wellIsThermal = isThermal();
         integer const numComp = fluidSeparator.numFluidComponents();
-        geos::internal::kernelLaunchSelectorCompThermSwitch( numComp, isThermal, [&] ( auto NC, auto ISTHERMAL )
+        geos::internal::kernelLaunchSelectorCompThermSwitch( numComp, wellIsThermal, [&] ( auto NC, auto ISTHERMAL )
         {
           integer constexpr NUM_COMP = NC();
           integer constexpr IS_THERMAL = ISTHERMAL();
@@ -2214,9 +2435,9 @@ void CompositionalMultiphaseWell::assembleWellPressureRelations( real64 const & 
 
   if( isWellOpen( ) && !m_keepVariablesConstantDuringInitStep )
   {
-    string const & fluidName = subRegion.getReference< string >( viewKeyStruct::fluidNamesString() );
-    MultiFluidBase const & fluid = getConstitutiveModel< MultiFluidBase >( subRegion, fluidName );
-    bool const isThermal = fluid.isThermal();
+    // Hydrostatic well segments only carry a temperature unknown when the well is thermal.
+    // A thermal fluid with WellManager isThermal="0" keeps injection temperature fixed.
+    bool const wellIsThermal = isThermal();
     // get the degrees of freedom, depth info, next welem index
     string const wellDofKey = dofManager.getKey( wellElementDofName() );
     arrayView1d< globalIndex const > const & wellElemDofNumber =
@@ -2243,7 +2464,7 @@ void CompositionalMultiphaseWell::assembleWellPressureRelations( real64 const & 
     isothermalCompositionalMultiphaseBaseKernels::
       KernelLaunchSelectorCompTherm< compositionalMultiphaseWellKernels::PressureRelationKernel >
       ( numFluidComponents(),
-      isThermal,
+      wellIsThermal,
       subRegion.size(),
       dofManager.rankOffset(),
       elemStatus,
@@ -2430,13 +2651,24 @@ void CompositionalMultiphaseWell::printRates( real64 const & time_n,
     outputFile << time_n << "," << dt;
   }
 
+  // BHT is written for thermal wells, and for injectors of a thermal reservoir with isothermal wells
+  // (in which case it is the prescribed injection temperature). Must match the CSV header.
+  string const & thermalFluidName = subRegion.getReference< string >( viewKeyStruct::fluidNamesString() );
+  MultiFluidBase const & thermalFluid = subRegion.getConstitutiveModel< MultiFluidBase >( thermalFluidName );
+  integer const thermalFlag = isThermal() || ( isInjector() && thermalFluid.isThermal() );
+
   if( getWellStatus() == WellControls::Status::CLOSED )
   {
     GEOS_LOG( GEOS_FMT( "{}: well is shut", wellControlsName ) );
     if( outputFile.is_open())
     {
       // print all zeros in the rates file
-      outputFile << ",0.0,0.0,0.0";
+      outputFile << ",0.0";
+      if( thermalFlag )
+      {
+        outputFile << ",0.0";
+      }
+      outputFile << ",0.0,0.0";
       for( integer ip = 0; ip < numPhase; ++ip )
       {
         outputFile << ",0.0";
@@ -2458,6 +2690,8 @@ void CompositionalMultiphaseWell::printRates( real64 const & time_n,
 
   arrayView1d< real64 const > const & connRate =
     subRegion.getField< well::connectionRate >();
+  arrayView1d< real64 const > const wellElemTemperature =
+    subRegion.getField< well::temperature >();
 
   integer const useSurfaceCond =  useSurfaceConditions();
 
@@ -2474,20 +2708,28 @@ void CompositionalMultiphaseWell::printRates( real64 const & time_n,
                               &useSurfaceCond,
                               &currentBHP,
                               connRate,
+                              wellElemTemperature,
                               &currentTotalVolRate,
                               currentPhaseVolRate,
                               &compRate,
                               &iwelemRef,
                               &wellControlsName,
                               &massUnit,
+                              &thermalFlag,
                               &outputFile] ( localIndex const )
   {
     string const conditionKey = useSurfaceCond ? "surface" : "reservoir";
     string const unitKey = useSurfaceCond ? "s" : "r";
 
     real64 const currentTotalRate = connRate[iwelemRef];
+    real64 const currentBHT = wellElemTemperature[iwelemRef];
     GEOS_LOG( GEOS_FMT( "{}: BHP (at the specified reference elevation): {} Pa",
                         wellControlsName, currentBHP ) );
+    if( thermalFlag )
+    {
+      GEOS_LOG( GEOS_FMT( "{}: BHT (at the specified reference elevation): {} K",
+                          wellControlsName, currentBHT ) );
+    }
     GEOS_LOG( GEOS_FMT( "{}: Total rate: {} {}/s; total {} volumetric rate: {} {}m3/s",
                         wellControlsName, currentTotalRate, massUnit, conditionKey, currentTotalVolRate, unitKey ) );
     for( integer ip = 0; ip < numPhase; ++ip )
@@ -2496,6 +2738,10 @@ void CompositionalMultiphaseWell::printRates( real64 const & time_n,
     if( outputFile.is_open())
     {
       outputFile << "," << currentBHP;
+      if( thermalFlag )
+      {
+        outputFile << "," << currentBHT;
+      }
       outputFile << "," << currentTotalRate << "," << currentTotalVolRate;
       for( integer ip = 0; ip < numPhase; ++ip )
       {

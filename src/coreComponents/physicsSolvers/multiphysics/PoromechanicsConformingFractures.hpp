@@ -96,6 +96,11 @@ public:
     setUpDflux_dApertureMatrix( domain );
   }
 
+  /**
+   * @copydoc PoromechanicsSolver::updatesMatrixPermeabilityFromPorosity()
+   */
+  virtual bool updatesMatrixPermeabilityFromPorosity() const override { return false; }
+
   virtual void assembleSystem( real64 const time_n,
                                real64 const dt,
                                DomainPartition & domain,

@@ -30,6 +30,7 @@
 #include "physicsSolvers/fluidFlow/CompositionalMultiphaseStatisticsAggregator.hpp"
 #include "physicsSolvers/fluidFlow/wells/CompositionalMultiphaseWell.hpp"
 #include "physicsSolvers/fluidFlow/wells/WellControls.hpp"
+#include "physicsSolvers/fluidFlow/wells/WellManager.hpp"
 #include "physicsSolvers/fluidFlow/wells/kernels/CompositionalMultiphaseWellKernels.hpp"
 #include "physicsSolvers/multiphysics/MultiphasePoromechanics.hpp"
 
@@ -134,7 +135,20 @@ setMGRStrategy()
   }
   else
   {
-    linearSolverParameters.mgr.strategy = LinearSolverParameters::MGR::StrategyType::multiphasePoromechanicsReservoirFVM;
+    // Note: during postInputInitialization(), reservoirSolver()->flowSolver() may still be nullptr
+    // if MultiphasePoromechanicsReservoir is declared before MultiphasePoromechanics in the XML.
+    // Query the poromechanics solver's parsed isThermal attribute directly (and flowSolver if ready).
+    bool const isThermalReservoir =
+      this->reservoirSolver()->getReference< integer >( MultiphasePoromechanics<>::viewKeyStruct::isThermalString() ) != 0 ||
+      ( this->flowSolver() != nullptr && this->flowSolver()->isThermal() != 0 );
+    if( isThermalReservoir )
+    {
+      linearSolverParameters.mgr.strategy = LinearSolverParameters::MGR::StrategyType::thermalMultiphasePoromechanicsReservoirFVM;
+    }
+    else
+    {
+      linearSolverParameters.mgr.strategy = LinearSolverParameters::MGR::StrategyType::multiphasePoromechanicsReservoirFVM;
+    }
   }
   GEOS_LOG_LEVEL_RANK_0( logInfo::LinearSolver,
                          GEOS_FMT( "{}: MGR strategy set to {}", getName(),
@@ -160,11 +174,19 @@ initializePreSubGroups()
 
   bool const isThermalFlow = flowSolver->getReference< integer >( CompositionalMultiphaseBase::viewKeyStruct::isThermalString() );
   bool const isThermalWell = Base::wellSolver()->template getReference< integer >( WellManager::viewKeyStruct::isThermalString() );
-  GEOS_THROW_IF( isThermalFlow != isThermalWell,
-                 GEOS_FMT( "The input flag {} must be the same in the flow and well solvers, respectively '{}' and '{}'",
-                           CompositionalMultiphaseBase::viewKeyStruct::isThermalString(),
-                           Base::reservoirSolver()->getName(), Base::wellSolver()->getName() ),
+  GEOS_THROW_IF( isThermalWell && !isThermalFlow,
+                 GEOS_FMT( "Well solver '{}' has {}=1 but reservoir solver '{}' has {}=0. "
+                           "A thermal well requires a thermal reservoir (energy equation) to couple into.",
+                           Base::wellSolver()->getName(),
+                           WellManager::viewKeyStruct::isThermalString(),
+                           Base::reservoirSolver()->getName(),
+                           CompositionalMultiphaseBase::viewKeyStruct::isThermalString() ),
                  InputError, this->getDataContext(), Base::reservoirSolver()->getDataContext(), Base::wellSolver()->getDataContext() );
+
+  // Coupling sparsity on the reservoir side must match the reservoir DOF layout,
+  // which is independent of the well isThermal flag.
+  Base::wellSolver()->setNumDofPerResElement( flowSolver->numberOfDofsPerCell() );
+
   DomainPartition & domain = this->template getGroupByPath< DomainPartition >( "/Problem/domain" );
 
   Group & meshBodies = domain.getMeshBodies();
@@ -180,6 +202,15 @@ initializePreSubGroups()
       CompositionalMultiphaseWell & compositionalMultiphaseWell = dynamic_cast< CompositionalMultiphaseWell & >( wellControls );
       wellControls.setFlowSolverName( flowSolver->getName() );
       wellControls.setDiscretizationName( flowSolver->getDiscretizationName() );
+
+      // Reservoir-only thermal coupling for isothermal wells (WellManager isThermal="0"):
+      // enable perforation enthalpy assembly into the reservoir energy equation, while the well
+      // keeps no temperature DOF and no well ENERGYBAL (assembleWellEnergy stays false below).
+      // This matches cold injection with a fixed injectionTemperature without a thermal well solve.
+      if( isThermalFlow && wellControls.estimateSolution() == 0 )
+      {
+        wellControls.enableThermalEffects( true );
+      }
 
       if( !wellControls.useSurfaceConditions() )
       {
@@ -379,13 +410,14 @@ assembleCouplingTerms( real64 const time_n,
       string const wellDofKey = dofManager.getKey( Base::wellSolver()->wellElementDofName() );
       areWellsShut = 0;
 
-      if( isThermal ( )  )
+      if( isThermal() )
       {
         coupledReservoirAndWellKernels::
           ThermalCompositionalMultiPhaseFluxKernelFactory::
           createAndLaunch< parallelDevicePolicy<> >( numComps,
                                                      wellControls.thermalEffectsEnabled( ),
                                                      wellControls.isProducer(),
+                                                     Base::wellSolver()->isThermal(),
                                                      dt,
                                                      rankOffset,
                                                      wellDofKey,

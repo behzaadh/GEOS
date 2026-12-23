@@ -41,9 +41,14 @@ struct RelativePermeabilityUpdateKernel
   {
     forAll< POLICY >( size, [=] GEOS_HOST_DEVICE ( localIndex const k )
     {
-      for( localIndex q = 0; q < relPermWrapper.numGauss(); ++q )
+      localIndex const numGauss = relPermWrapper.numGauss();
+      if( numGauss > 0 )
       {
-        relPermWrapper.update( k, q, phaseVolFrac[k] );
+        relPermWrapper.update( k, 0, phaseVolFrac[k] );
+        for( localIndex q = 1; q < numGauss; ++q )
+        {
+          relPermWrapper.copyQuadraturePoint( k, 0, q );
+        }
       }
     } );
   }
@@ -57,9 +62,14 @@ struct RelativePermeabilityUpdateKernel
     forAll< POLICY >( targetSet.size(), [=] GEOS_HOST_DEVICE ( localIndex const a )
     {
       localIndex const k = targetSet[a];
-      for( localIndex q = 0; q < relPermWrapper.numGauss(); ++q )
+      localIndex const numGauss = relPermWrapper.numGauss();
+      if( numGauss > 0 )
       {
-        relPermWrapper.update( k, q, phaseVolFrac[k] );
+        relPermWrapper.update( k, 0, phaseVolFrac[k] );
+        for( localIndex q = 1; q < numGauss; ++q )
+        {
+          relPermWrapper.copyQuadraturePoint( k, 0, q );
+        }
       }
     } );
   }

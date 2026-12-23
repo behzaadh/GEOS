@@ -61,6 +61,11 @@ public:
   setupCoupling( DomainPartition const & domain,
                  DofManager & dofManager ) const override;
 
+  /**
+   * @copydoc PoromechanicsSolver::updatesMatrixPermeabilityFromPorosity()
+   */
+  virtual bool updatesMatrixPermeabilityFromPorosity() const override { return false; }
+
   virtual void
   assembleSystem( real64 const time,
                   real64 const dt,

@@ -84,6 +84,14 @@ public:
     return m_initialPorosity[k][q];
   }
 
+  GEOS_HOST_DEVICE
+  inline
+  real64 getDPorosity_dPressure( localIndex const k,
+                                 localIndex const q ) const
+  {
+    return m_dPorosity_dPressure[k][q];
+  }
+
 protected:
 
   /// New value of porosity

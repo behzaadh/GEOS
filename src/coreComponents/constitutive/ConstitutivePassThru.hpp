@@ -47,6 +47,7 @@
 #include "solid/porosity/ReactivePorosity.hpp"
 #include "permeability/ConstantPermeability.hpp"
 #include "permeability/CarmanKozenyPermeability.hpp"
+#include "permeability/PorosityMultiplierPermeability.hpp"
 #include "permeability/ExponentialDecayPermeability.hpp"
 #include "permeability/ParallelPlatesPermeability.hpp"
 #include "permeability/PressurePermeability.hpp"
@@ -341,8 +342,15 @@ struct ConstitutivePassThru< PorousSolidBase >
                                  PorousSolid< ElasticIsotropic, CarmanKozenyPermeability >,
                                  PorousSolid< ElasticTransverseIsotropic, CarmanKozenyPermeability >,
                                  PorousSolid< ElasticIsotropicPressureDependent, CarmanKozenyPermeability >,
-                                 PorousSolid< ElasticOrthotropic, CarmanKozenyPermeability > >::execute( constitutiveRelation,
-                                                                                                         std::forward< LAMBDA >( lambda ) );
+                                 PorousSolid< ElasticOrthotropic, CarmanKozenyPermeability >,
+                                 PorousSolid< DruckerPragerExtended, PorosityMultiplierPermeability >,
+                                 PorousSolid< ModifiedCamClay, PorosityMultiplierPermeability >,
+                                 PorousSolid< DruckerPrager, PorosityMultiplierPermeability >,
+                                 PorousSolid< DuvautLionsSolid< DruckerPrager >, PorosityMultiplierPermeability >,
+                                 PorousSolid< DuvautLionsSolid< DruckerPragerExtended >, PorosityMultiplierPermeability >,
+                                 PorousSolid< DuvautLionsSolid< ModifiedCamClay >, PorosityMultiplierPermeability >,
+                                 PorousSolid< ElasticIsotropic, PorosityMultiplierPermeability > >::execute( constitutiveRelation,
+                                                                                                             std::forward< LAMBDA >( lambda ) );
   }
 };
 
@@ -487,6 +495,13 @@ struct ConstitutivePassThru< CoupledSolidBase >
                                  PorousSolid< ElasticTransverseIsotropic, CarmanKozenyPermeability >,
                                  PorousSolid< ElasticIsotropicPressureDependent, CarmanKozenyPermeability >,
                                  PorousSolid< ElasticOrthotropic, CarmanKozenyPermeability >,
+                                 PorousSolid< DruckerPragerExtended, PorosityMultiplierPermeability >,
+                                 PorousSolid< ModifiedCamClay, PorosityMultiplierPermeability >,
+                                 PorousSolid< DruckerPrager, PorosityMultiplierPermeability >,
+                                 PorousSolid< DuvautLionsSolid< DruckerPrager >, PorosityMultiplierPermeability >,
+                                 PorousSolid< DuvautLionsSolid< DruckerPragerExtended >, PorosityMultiplierPermeability >,
+                                 PorousSolid< DuvautLionsSolid< ModifiedCamClay >, PorosityMultiplierPermeability >,
+                                 PorousSolid< ElasticIsotropic, PorosityMultiplierPermeability >,
                                  PorousDamageSolid< DamageSpectral< ElasticIsotropic > >,
                                  PorousDamageSolid< DamageVolDev< ElasticIsotropic > >,
                                  PorousDamageSolid< Damage< ElasticIsotropic > >,
@@ -528,6 +543,13 @@ struct ConstitutivePassThru< CoupledSolidBase >
                                  PorousSolid< ElasticTransverseIsotropic, CarmanKozenyPermeability >,
                                  PorousSolid< ElasticIsotropicPressureDependent, CarmanKozenyPermeability >,
                                  PorousSolid< ElasticOrthotropic, CarmanKozenyPermeability >,
+                                 PorousSolid< DruckerPragerExtended, PorosityMultiplierPermeability >,
+                                 PorousSolid< ModifiedCamClay, PorosityMultiplierPermeability >,
+                                 PorousSolid< DruckerPrager, PorosityMultiplierPermeability >,
+                                 PorousSolid< DuvautLionsSolid< DruckerPrager >, PorosityMultiplierPermeability >,
+                                 PorousSolid< DuvautLionsSolid< DruckerPragerExtended >, PorosityMultiplierPermeability >,
+                                 PorousSolid< DuvautLionsSolid< ModifiedCamClay >, PorosityMultiplierPermeability >,
+                                 PorousSolid< ElasticIsotropic, PorosityMultiplierPermeability >,
                                  PorousDamageSolid< DamageSpectral< ElasticIsotropic > >,
                                  PorousDamageSolid< DamageVolDev< ElasticIsotropic > >,
                                  PorousDamageSolid< Damage< ElasticIsotropic > >,

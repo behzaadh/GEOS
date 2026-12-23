@@ -41,9 +41,14 @@ struct CapillaryPressureUpdateKernel
   {
     forAll< POLICY >( size, [=] GEOS_HOST_DEVICE ( localIndex const k )
     {
-      for( localIndex q = 0; q < capPresWrapper.numGauss(); ++q )
+      localIndex const numGauss = capPresWrapper.numGauss();
+      if( numGauss > 0 )
       {
-        capPresWrapper.update( k, q, phaseVolFrac[k] );
+        capPresWrapper.update( k, 0, phaseVolFrac[k] );
+        for( localIndex q = 1; q < numGauss; ++q )
+        {
+          capPresWrapper.copyQuadraturePoint( k, 0, q );
+        }
       }
     } );
   }
@@ -57,9 +62,14 @@ struct CapillaryPressureUpdateKernel
     forAll< POLICY >( targetSet.size(), [=] GEOS_HOST_DEVICE ( localIndex const a )
     {
       localIndex const k = targetSet[a];
-      for( localIndex q = 0; q < capPresWrapper.numGauss(); ++q )
+      localIndex const numGauss = capPresWrapper.numGauss();
+      if( numGauss > 0 )
       {
-        capPresWrapper.update( k, q, phaseVolFrac[k] );
+        capPresWrapper.update( k, 0, phaseVolFrac[k] );
+        for( localIndex q = 1; q < numGauss; ++q )
+        {
+          capPresWrapper.copyQuadraturePoint( k, 0, q );
+        }
       }
     } );
   }

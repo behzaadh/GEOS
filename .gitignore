@@ -1,10 +1,13 @@
 /build*/
+/localTests*/
+/CoolProp*/
 /install*/
 .cproject
 .project
 .pydevproject
 .settings
 .idea/
+.venv/
 *.swp
 *.swo
 *.swn
@@ -14,12 +17,15 @@
 *.out
 *.core
 *.DS_Store
+*.qtcreator
 /Default/
 /debugTests/
 /Debug/
+/src/CMakeLists.txt.user
 uberenv_libs
 spack-*.txt
 /src/docs/sphinx/datastructure
+/scripts/myScript/
 *~
 __pycache__
 

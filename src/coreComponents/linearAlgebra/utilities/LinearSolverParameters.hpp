@@ -81,6 +81,9 @@ struct LinearSolverParameters
   PreconditionerType preconditionerType = PreconditionerType::iluk;  ///< Preconditioner type
   Path hypredriveInputFile;                            ///< Optional authoritative hypredrive YAML file
 
+  integer precondReuseMaxCount = 0;      ///< Max consecutive linear solves reusing a preconditioner (0 = rebuild every solve)
+  real64 precondReuseIterRatio = 2.0;    ///< Rebuild when iterations exceed this ratio times those right after the last rebuild
+
   /// Direct solver parameters: used for SuperLU_Dist interface through hypre and PETSc
   struct Direct
   {
@@ -324,6 +327,8 @@ struct LinearSolverParameters
       multiphasePoromechanicsReservoirFVM,            ///< multiphase poromechanics with finite volume compositional multiphase flow with
                                                       ///< wells
       thermalMultiphasePoromechanics,                 ///< thermal multiphase poromechanics with finite volume compositional multiphase flow
+      thermalMultiphasePoromechanicsReservoirFVM,     ///< thermal multiphase poromechanics with finite volume compositional multiphase flow
+                                                      ///< with wells
       hydrofracture,                                  ///< hydrofracture
       lagrangianContactMechanics,                     ///< Lagrangian contact mechanics
       augmentedLagrangianContactMechanics,            ///< Augmented Lagrangian contact mechanics
@@ -607,6 +612,7 @@ ENUM_STRINGS( LinearSolverParameters::MGR::StrategyType,
               "multiphasePoromechanics",
               "multiphasePoromechanicsReservoirFVM",
               "thermalMultiphasePoromechanics",
+              "thermalMultiphasePoromechanicsReservoirFVM",
               "hydrofracture",
               "lagrangianContactMechanics",
               "augmentedLagrangianContactMechanics",

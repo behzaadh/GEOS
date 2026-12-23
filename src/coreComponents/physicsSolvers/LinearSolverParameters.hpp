@@ -91,6 +91,11 @@ public:
     /// reuse factorization key
     static constexpr char const * reuseFactorizationString() { return "reuseFactorization"; }
 
+    /// Preconditioner reuse: max number of reuses key
+    static constexpr char const * precondReuseMaxCountString() { return "preconditionerReuseMaxCount"; }
+    /// Preconditioner reuse: iteration growth ratio key
+    static constexpr char const * precondReuseIterRatioString() { return "preconditionerReuseIterationRatio"; }
+
     /// Krylov max iterations key
     static constexpr char const * krylovMaxIterString() { return "krylovMaxIter"; }
     /// Krylov max iterations key

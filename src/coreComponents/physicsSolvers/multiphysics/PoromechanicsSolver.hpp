@@ -23,10 +23,19 @@
 
 #include "physicsSolvers/multiphysics/CoupledSolver.hpp"
 #include "physicsSolvers/solidMechanics/SolidMechanicsLagrangianFEM.hpp"
+#include "physicsSolvers/fluidFlow/FlowSolverBase.hpp"
 #include "physicsSolvers/fluidFlow/FlowSolverBaseFields.hpp"
 #include "physicsSolvers/multiphysics/PoromechanicsFields.hpp"
 #include "physicsSolvers/solidMechanics/SolidMechanicsFields.hpp"
 #include "constitutive/solid/CoupledSolidBase.hpp"
+#include "constitutive/ConstitutivePassThruHandler.hpp"
+#include "constitutive/permeability/PorosityMultiplierPermeability.hpp"
+#include "constitutive/solid/PorousSolid.hpp"
+#include "constitutive/solid/ElasticIsotropic.hpp"
+#include "constitutive/solid/DruckerPrager.hpp"
+#include "constitutive/solid/DruckerPragerExtended.hpp"
+#include "constitutive/solid/ModifiedCamClay.hpp"
+#include "constitutive/solid/DuvautLionsSolid.hpp"
 #include "constitutive/contact/HydraulicApertureBase.hpp"
 #include "mesh/DomainPartition.hpp"
 #include "mesh/utilities/AverageOverQuadraturePointsKernel.hpp"
@@ -180,6 +189,29 @@ public:
                                                                                    subRegion.getReference< string >( viewKeyStruct::porousMaterialNamesString() ) );
           subRegion.getField< fields::poromechanics::bulkDensity >().resizeDimension< 1 >( solid.getDensity().size( 1 ) );
         }
+
+        // stop if the permeability model needs an update that this solver does not do, instead of ignoring it silently
+        // (the permeability name does not exist where the flow solver is not applied, e.g. around hydraulic fractures)
+        if( updatesMatrixPermeabilityFromPorosity() ||
+            !subRegion.hasWrapper( FlowSolverBase::viewKeyStruct::permeabilityNamesString() ) )
+        {
+          return;
+        }
+        string const & permName = subRegion.getReference< string >( FlowSolverBase::viewKeyStruct::permeabilityNamesString() );
+        constitutive::PermeabilityBase const & permModel =
+          this->template getConstitutiveModel< constitutive::PermeabilityBase >( subRegion, permName );
+        GEOS_THROW_IF( dynamic_cast< constitutive::PorosityMultiplierPermeability const * >( &permModel ) != nullptr,
+                       GEOS_FMT( "The permeability model `{}` ({}) of region `{}` is not supported by the solver `{}` ({}) with {}=\"{}\": "
+                                 "the permeability would not be updated. Use {}=\"{}\" with a poromechanics solver without fractures, "
+                                 "or another permeability model.",
+                                 permName, constitutive::PorosityMultiplierPermeability::catalogName(),
+                                 subRegion.getParent().getParent().getName(),
+                                 this->getName(), this->getCatalogName(),
+                                 NonlinearSolverParameters::viewKeysStruct::couplingTypeString(),
+                                 EnumStrings< NonlinearSolverParameters::CouplingType >::toString( this->getNonlinearSolverParameters().couplingType() ),
+                                 NonlinearSolverParameters::viewKeysStruct::couplingTypeString(),
+                                 EnumStrings< NonlinearSolverParameters::CouplingType >::toString( NonlinearSolverParameters::CouplingType::FullyImplicit ) ),
+                       InputError, this->getDataContext() );
       } );
     } );
   }
@@ -284,6 +316,10 @@ public:
                                dofManager,
                                localMatrix,
                                localRhs );
+
+    // Step 2b: update the matrix permeability from the porosity just computed in step 1
+    // (only for the PorosityMultiplierPermeability model; no-op otherwise)
+    updateMatrixPermeabilityFromPorosity( domain );
 
     // Step 3: compute the fluxes (face-based contributions)
 
@@ -443,6 +479,71 @@ public:
       } );
     } );
 
+  }
+
+  /**
+   * @brief Tell if this solver calls updateMatrixPermeabilityFromPorosity when it assembles the system.
+   * Solvers that override assembleSystem without calling it must return false.
+   * @return true if the PorosityMultiplierPermeability model is supported, false otherwise
+   */
+  virtual bool updatesMatrixPermeabilityFromPorosity() const
+  {
+    return this->getNonlinearSolverParameters().couplingType() == NonlinearSolverParameters::CouplingType::FullyImplicit;
+  }
+
+  /**
+   * @brief Update the matrix permeability from the strain-dependent porosity (PorosityMultiplierPermeability only).
+   *
+   * Called in the fully coupled assembly after the poromechanics kernel has computed the porosity of the current
+   * Newton iterate and before the flux terms are assembled, so that the fluxes use k(phi) of the same iterate.
+   * The flux Jacobian contains dk/dp through dphi/dp, but not dk/du (the dependence on displacement is lagged
+   * by one Newton iteration). Skipped during the stress initialization, where the porosity is held fixed.
+   * @param domain the domain partition
+   */
+  void updateMatrixPermeabilityFromPorosity( DomainPartition & domain )
+  {
+    if( m_performStressInitialization )
+    {
+      return;
+    }
+
+    this->template forDiscretizationOnMeshTargets<>( domain.getMeshBodies(), [&]( string const &,
+                                                                                  MeshLevel & mesh,
+                                                                                  string_array const & regionNames )
+    {
+      mesh.getElemManager().forElementSubRegions< CellElementSubRegion >( regionNames, [&]( localIndex const,
+                                                                                            CellElementSubRegion & subRegion )
+      {
+        string const & permName = subRegion.getReference< string >( FlowSolverBase::viewKeyStruct::permeabilityNamesString() );
+        constitutive::PermeabilityBase const & permModel =
+          this->template getConstitutiveModel< constitutive::PermeabilityBase >( subRegion, permName );
+        if( dynamic_cast< constitutive::PorosityMultiplierPermeability const * >( &permModel ) == nullptr )
+        {
+          return;
+        }
+
+        string const & porousName = subRegion.getReference< string >( viewKeyStruct::porousMaterialNamesString() );
+        constitutive::CoupledSolidBase & porousSolid =
+          this->template getConstitutiveModel< constitutive::CoupledSolidBase >( subRegion, porousName );
+
+        using namespace constitutive;
+        ConstitutivePassThruHandler< PorousSolid< ElasticIsotropic, PorosityMultiplierPermeability >,
+                                     PorousSolid< DruckerPrager, PorosityMultiplierPermeability >,
+                                     PorousSolid< DruckerPragerExtended, PorosityMultiplierPermeability >,
+                                     PorousSolid< ModifiedCamClay, PorosityMultiplierPermeability >,
+                                     PorousSolid< DuvautLionsSolid< DruckerPrager >, PorosityMultiplierPermeability >,
+                                     PorousSolid< DuvautLionsSolid< DruckerPragerExtended >, PorosityMultiplierPermeability >,
+                                     PorousSolid< DuvautLionsSolid< ModifiedCamClay >, PorosityMultiplierPermeability >
+                                     >::execute( porousSolid, [&]( auto & castedPorousSolid )
+        {
+          typename TYPEOFREF( castedPorousSolid ) ::KernelWrapper porousWrapper = castedPorousSolid.createKernelUpdates();
+          forAll< parallelDevicePolicy<> >( subRegion.size(), [=] GEOS_HOST_DEVICE ( localIndex const k )
+          {
+            porousWrapper.updateMatrixPermeabilityFromPorosity( k );
+          } );
+        } );
+      } );
+    } );
   }
 
   void updateBulkDensity( DomainPartition & domain )

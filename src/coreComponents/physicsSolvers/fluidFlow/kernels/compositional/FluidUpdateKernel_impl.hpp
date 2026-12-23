@@ -38,9 +38,14 @@ FluidUpdateKernel< POLICY, FLUID >::launch( localIndex const size,
 {
   forAll< POLICY >( size, [=] GEOS_HOST_DEVICE ( localIndex const k )
   {
-    for( localIndex q = 0; q < fluidWrapper.numGauss(); ++q )
+    localIndex const numGauss = fluidWrapper.numGauss();
+    if( numGauss > 0 )
     {
-      fluidWrapper.update( k, q, pres[k], temp[k], compFrac[k] );
+      fluidWrapper.update( k, 0, pres[k], temp[k], compFrac[k] );
+      for( localIndex q = 1; q < numGauss; ++q )
+      {
+        fluidWrapper.copyQuadraturePoint( k, 0, q );
+      }
     }
   } );
 }
@@ -56,9 +61,14 @@ FluidUpdateKernel< POLICY, FLUID >::launch( SortedArrayView< localIndex const > 
   forAll< POLICY >( targetSet.size(), [=] GEOS_HOST_DEVICE ( localIndex const a )
   {
     localIndex const k = targetSet[a];
-    for( localIndex q = 0; q < fluidWrapper.numGauss(); ++q )
+    localIndex const numGauss = fluidWrapper.numGauss();
+    if( numGauss > 0 )
     {
-      fluidWrapper.update( k, q, pres[k], temp[k], compFrac[k] );
+      fluidWrapper.update( k, 0, pres[k], temp[k], compFrac[k] );
+      for( localIndex q = 1; q < numGauss; ++q )
+      {
+        fluidWrapper.copyQuadraturePoint( k, 0, q );
+      }
     }
   } );
 }

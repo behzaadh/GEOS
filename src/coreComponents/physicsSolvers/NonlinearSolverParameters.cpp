@@ -132,6 +132,18 @@ NonlinearSolverParameters::NonlinearSolverParameters( string const & name,
     setInputFlag( InputFlags::OPTIONAL ).
     setDescription( "Minimum number of steps since the last time-step cut for increasing the time-step again." );
 
+  registerWrapper( viewKeysStruct::resumeTimeStepAfterTruncationString(), &m_resumeTimeStepAfterTruncation ).
+    setApplyDefaultValue( 0 ).
+    setInputFlag( InputFlags::OPTIONAL ).
+    setDescription( "Resume the time-step size used before a step that was shortened only to land on a target time, "
+                    "instead of growing again from the shortened step (which repeatedly resets the time-step growth). "
+                    "The pre-truncation size is only resumed if the shortened step converged without cuts and without "
+                    "asking for a smaller step.\n"
+                    "0: disabled. "
+                    "1: steps shortened to land on an event or sub-step target time (e.g. output/statistics events). "
+                    "2: as 1, and also steps shortened to land on a solver schedule time (e.g. well rate/BHP/status "
+                    "table times with timeStepFromTables)." );
+
   registerWrapper( viewKeysStruct::timeStepCutFactorString(), &m_timeStepCutFactor ).
     setApplyDefaultValue( 0.5 ).
     setInputFlag( InputFlags::OPTIONAL ).
@@ -220,6 +232,10 @@ void NonlinearSolverParameters::postInputInitialization()
                                   viewKeysStruct::timeStepDecreaseIterLimString() ),
                         getDataContext() );
 
+  GEOS_ERROR_IF( m_resumeTimeStepAfterTruncation < 0 || m_resumeTimeStepAfterTruncation > 2,
+                 GEOS_FMT( "{}: value should be 0, 1 or 2", viewKeysStruct::resumeTimeStepAfterTruncationString() ),
+                 getWrapperDataContext( viewKeysStruct::resumeTimeStepAfterTruncationString() ) );
+
   GEOS_ERROR_IF_LE_MSG( m_lineSearchResidualFactor, 0.0,
                         "Value should be positive",
                         getWrapperDataContext( viewKeysStruct::lineSearchResidualFactorString() ) );
@@ -280,9 +296,10 @@ void NonlinearSolverParameters::print() const
   tableData.addRow( "Time-step decrease iterations limit", m_timeStepDecreaseIterLimit );
   tableData.addRow( "Time-step increase iterations limit", m_timeStepIncreaseIterLimit );
   tableData.addRow( "Time-step decrease factor", m_timeStepDecreaseFactor );
-  tableData.addRow( "Time-step increase factor", m_timeStepDecreaseFactor );
+  tableData.addRow( "Time-step increase factor", m_timeStepIncreaseFactor );
   tableData.addRow( "Time-step cut factor", m_timeStepCutFactor );
   tableData.addRow( "Minimum time-step increase interval", m_minTimeStepIncreaseInterval );
+  tableData.addRow( "Resume time-step after truncation", m_resumeTimeStepAfterTruncation );
   tableData.addRow( "Maximum time-step cuts", m_maxTimeStepCuts );
   tableData.addRow( "Maximum sub time-steps", m_maxSubSteps );
   tableData.addRow( "Maximum number of configuration attempts", m_maxNumConfigurationAttempts );

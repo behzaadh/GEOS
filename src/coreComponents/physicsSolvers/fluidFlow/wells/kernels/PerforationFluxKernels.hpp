@@ -753,11 +753,12 @@ public:
       real64 dEmob[CP_Deriv::nDer]{};
       Base::computeFlux ( iperf, er, esr, ei, iwelem, stack, [&]( localIndex const ip, real64 const resPhaseVolFrac, real64 const mob, real64 const (&dMob)[CP_Deriv::nDer] )
       {
+        GEOS_UNUSED_VAR( resPhaseVolFrac );
         // enthalpy
-        real64 const resEnthalpy =  m_resPhaseEnthalpy[er][esr][ei][0][ip];
+        real64 const resEnthalpy = m_resPhaseEnthalpy[er][esr][ei][0][ip];
         real64 dResEnthalpy[CP_Deriv::nDer]{};
-        dResEnthalpy[CP_Deriv::dP]  = m_dResPhaseEnthalpy[er][esr][ei][0][ip][Deriv::dP];
-        dResEnthalpy[CP_Deriv::dT]  = m_dResPhaseEnthalpy[er][esr][ei][0][ip][Deriv::dT];
+        dResEnthalpy[CP_Deriv::dP] = m_dResPhaseEnthalpy[er][esr][ei][0][ip][Deriv::dP];
+        dResEnthalpy[CP_Deriv::dT] = m_dResPhaseEnthalpy[er][esr][ei][0][ip][Deriv::dT];
 
         applyChainRule( NC, m_dResCompFrac_dCompDens[er][esr][ei],
                         m_dResPhaseEnthalpy[er][esr][ei][0][ip],
@@ -765,34 +766,16 @@ public:
                         Deriv::dC );
         for( integer jc = 0; jc < CP_Deriv::nDer; ++jc )
         {
-          dEmob[jc] = dMob[jc] * m_resPhaseEnthalpy[er][esr][ei][0][ip] + mob * dResEnthalpy[jc];
+          dEmob[jc] = dMob[jc] * resEnthalpy + mob * dResEnthalpy[jc];
         }
-        real64 resPhaseMobE = mob * resEnthalpy;
-        real64 eflux = resPhaseMobE * stack.m_potDiff;
-        real64 dEFlux[2][CP_Deriv::nDer]{};
-        dEFlux[TAG::WELL][CP_Deriv::dP] = resPhaseMobE * stack.m_dPotDiff[TAG::WELL][CP_Deriv::dP];
-        dEFlux[TAG::WELL][CP_Deriv::dT] = resPhaseMobE * stack.m_dPotDiff[TAG::WELL][CP_Deriv::dT];
-        // Handles all dependencies
+        real64 const resPhaseMobE = mob * resEnthalpy;
+        real64 const eflux = resPhaseMobE * stack.m_potDiff;
+        m_energyPerfFlux[iperf] += eflux;
+        // Handles all dependencies (accumulate across all active phases)
         for( integer jc = 0; jc < CP_Deriv::nDer; ++jc )
         {
-          dEFlux[TAG::RES][jc]  = dEmob[jc] * stack.m_potDiff + resPhaseMobE * stack.m_dPotDiff[TAG::RES][jc];
-          m_dEnergyPerfFlux[iperf][TAG::WELL][jc] = resPhaseMobE * stack.m_dPotDiff[TAG::WELL][jc];
-        }
-        m_energyPerfFlux[iperf] +=   eflux;
-        // energy equation derivatives WRT res P & T
-        m_dEnergyPerfFlux[iperf][TAG::RES][CP_Deriv::dP] += dEFlux[TAG::RES][CP_Deriv::dP] * resPhaseVolFrac +
-                                                            eflux *   m_dResPhaseFraction[er][esr][ei][0][ip][Deriv::dP];
-        m_dEnergyPerfFlux[iperf][TAG::RES][CP_Deriv::dT] += dEFlux[TAG::RES][CP_Deriv::dT] * resPhaseVolFrac +
-                                                            eflux *m_dResPhaseFraction[er][esr][ei][0][ip][Deriv::dT];
-        real64 dProp_dC[numComp]{};
-        applyChainRule( NC,
-                        m_dResCompFrac_dCompDens[er][esr][ei],
-                        m_dResPhaseFraction[er][esr][ei][0][ip],
-                        dProp_dC,
-                        Deriv::dC );
-        for( integer jc = 0; jc < NC; ++jc )
-        {
-          m_dEnergyPerfFlux[iperf][TAG::RES][CP_Deriv::dC+jc] +=  dEFlux[TAG::RES][CP_Deriv::dC+jc];
+          m_dEnergyPerfFlux[iperf][TAG::RES][jc]  += dEmob[jc] * stack.m_potDiff + resPhaseMobE * stack.m_dPotDiff[TAG::RES][jc];
+          m_dEnergyPerfFlux[iperf][TAG::WELL][jc] += resPhaseMobE * stack.m_dPotDiff[TAG::WELL][jc];
         }
       } );
     }
@@ -842,13 +825,9 @@ public:
                         dProp_dC,
                         dProp_dD,
                         0 );
-        for( integer iphase=0; iphase < NP; ++iphase )
+        for( integer jc = 0; jc < NC; ++jc )
         {
-          for( integer jc = 0; jc < NC; ++jc )
-          {
-            dMult[CP_Deriv::dC+jc] += phaseVolFrac[iphase]    * phaseDens[iphase] * dProp_dD[jc]
-                                      +  phaseEnthalpy[iphase] * phaseVolFrac[iphase] * dProp_dD[jc];
-          }
+          dMult[CP_Deriv::dC+jc] += dProp_dD[jc];
         }
 
         real64 eflux =  mob * totalEnthalpy*stack.m_potDiff;

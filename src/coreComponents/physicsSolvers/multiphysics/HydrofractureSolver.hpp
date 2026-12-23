@@ -111,6 +111,11 @@ public:
                                   real64 const & dt,
                                   DomainPartition & domain ) override final;
 
+  /**
+   * @copydoc PoromechanicsSolver::updatesMatrixPermeabilityFromPorosity()
+   */
+  virtual bool updatesMatrixPermeabilityFromPorosity() const override { return false; }
+
   virtual void assembleSystem( real64 const time,
                                real64 const dt,
                                DomainPartition & domain,
@@ -121,6 +126,13 @@ public:
   virtual real64 setNextDt( real64 const & currentTime,
                             real64 const & currentDt,
                             DomainPartition & domain ) override;
+
+  virtual real64 setNextDtWithoutSchedule( real64 const & currentTime,
+                                           real64 const & currentDt,
+                                           DomainPartition & domain ) override
+  {
+    return setNextDt( currentTime, currentDt, domain );
+  }
 
   virtual void updateState( DomainPartition & domain ) override final;
 

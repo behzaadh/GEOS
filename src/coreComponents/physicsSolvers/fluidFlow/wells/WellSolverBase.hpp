@@ -99,6 +99,14 @@ public:
   localIndex numDofPerResElement() const { return m_numDofPerResElement; }
 
   /**
+   * @brief Set the number of reservoir DOFs used for well-reservoir coupling sparsity.
+   * @details This may differ from the well's own isThermal flag when the reservoir is thermal
+   *          but the well is isothermal (or vice versa is unsupported).
+   * @param n number of DOFs per reservoir element
+   */
+  void setNumDofPerResElement( integer const n ) { m_numDofPerResElement = n; }
+
+  /**
    * @brief getter for iso/thermal switch
    * @return True if thermal
    */
@@ -203,6 +211,22 @@ public:
   virtual real64 setNextDt( real64 const & currentTime,
                             real64 const & currentDt,
                             DomainPartition & domain ) override;
+
+  virtual real64 setNextDtWithoutSchedule( real64 const & currentTime,
+                                           real64 const & currentDt,
+                                           DomainPartition & domain ) override;
+
+  /**
+   * @brief Shorten a time-step size so that it does not jump over a well table coordinate
+   *        (only active when timeStepFromTables is set)
+   * @param[in] currentTime the time at the beginning of the step
+   * @param[in] dt the candidate time-step size
+   * @param[in] domain the domain object
+   * @return the (possibly shortened) time-step size
+   */
+  virtual real64 limitDtBySchedule( real64 const & currentTime,
+                                    real64 const & dt,
+                                    DomainPartition & domain ) override;
   virtual void setupDofs( DomainPartition const & domain,
                           DofManager & dofManager ) const override;
 
